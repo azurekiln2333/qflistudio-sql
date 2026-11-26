@@ -1,0 +1,207 @@
+name: Cloud validation and input resolution
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      resolve_inputs:
+        description: Stream missing source/SDK hashes on this hosted runner and emit a candidate lock
+        type: boolean
+        default: false
+      native_run_id:
+        description: Native run whose individually successful artifacts should be resolved (no ZIP download)
+        type: string
+        default: '43937691966'
+      full_validation:
+        description: Run Flutter analysis and tests too (requires the application helper)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cloud-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONPYCACHEPREFIX: ${{ github.workspace }}/build/ci-pycache
+
+jobs:
+  contracts:
+    name: Workflow lint and Python contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      helper_ready: ${{ steps.contract.outputs.helper_ready }}
+      core_repository: ${{ steps.contract.outputs.core_repository }}
+      core_commit: ${{ steps.contract.outputs.core_commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Inspect lock and helper availability
+        id: contract
+        run: |
+          set -euo pipefail
+          mkdir -p build/cloud-validation/reports
+          python - <<'PY' | tee build/cloud-validation/reports/input-contract.log
+          import json, os, pathlib, re
+          root = pathlib.Path('tool/ci')
+          lock = json.loads((root / 'app_inputs.lock.json').read_text())
+          core = lock['core']
+          assert re.fullmatch(r'[0-9a-f]{40}', core['commit']), 'core.commit must be a full SHA'
+          assert core['repository'] == 'azurekiln2333/qflistudio-core'
+          ready = all((root / name).is_file() for name in ['app_build.py', 'test_app_build.py'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'helper_ready={str(ready).lower()}', file=output)
+              print(f"core_repository={core['repository']}", file=output)
+              print(f"core_commit={core['commit']}", file=output)
+          print(json.dumps({'helperReady': ready, 'core': core, 'scope': 'tested baseline, not final core migration acceptance'}))
+          if not ready:
+              print('::notice::Bootstrap-only validation: application helper is not present, so Flutter analysis/tests have not run.')
+          PY
+      - name: Compile Python and check shell syntax
+        run: |
+          set -euo pipefail
+          python -m compileall -q tool/ci tool/ohos 2>&1 | tee build/cloud-validation/reports/python-syntax.log
+          while IFS= read -r -d '' script; do bash -n "$script"; done \
+            < <(find tool/ci native/mysql -type f -name '*.sh' -print0)
+      - name: Run Python CI contract tests
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tool/ci -p 'test_*.py' -v 2>&1 \
+            | tee build/cloud-validation/reports/ci-helper-tests.log
+      - name: Install verified actionlint on the hosted runner
+        env:
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
+      - name: Lint every GitHub workflow
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/actionlint/actionlint" -color -shellcheck= .github/workflows/*.yml 2>&1 \
+            | tee build/cloud-validation/reports/actionlint.log
+      - name: Check whitespace errors
+        run: git diff --check HEAD^ HEAD
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-validation-logs
+          path: build/cloud-validation/
+          if-no-files-found: warn
+          retention-days: 14
+
+  resolve-inputs:
+    name: Resolve missing input hashes (cloud only)
+    if: github.event_name == 'workflow_dispatch' && inputs.resolve_inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Resolve archives and successful native producer jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_RUN_ID: ${{ inputs.native_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/input-resolution"
+          python tool/ci/resolve_app_inputs.py \
+            --output-dir "$RUNNER_TEMP/input-resolution" \
+            --native-run-id "$NATIVE_RUN_ID" --native-target available 2>&1 \
+            | tee "$RUNNER_TEMP/input-resolution/resolution.log"
+          echo 'Review the candidate lock in input-resolution; this workflow does not commit it.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload candidate lock and resolution evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: input-resolution
+          path: ${{ runner.temp }}/input-resolution/
+          if-no-files-found: warn
+          retention-days: 14
+
+  flutter:
+    name: Flutter analysis and tests (hosted Linux)
+    needs: contracts
+    if: needs.contracts.outputs.helper_ready == 'true' && (github.event_name != 'workflow_dispatch' || inputs.full_validation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: qfli_sql
+    env:
+      QFLI_PLATFORM: linux
+      QFLI_ARCH: x64
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+      FLUTTER_OHOS_STORAGE_BASE_URL: https://flutter-ohos.obs.cn-south-1.myhuaweicloud.com
+      PUB_HOSTED_URL: https://pub.dev
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: qfli_sql
+          persist-credentials: false
+      - name: Checkout tested shared core pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.contracts.outputs.core_repository }}
+          ref: ${{ needs.contracts.outputs.core_commit }}
+          path: qflistudio-core
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Bootstrap pinned Flutter-OH SDK
+        run: |
+          set -euo pipefail
+          mkdir -p build/cloud-validation/reports
+          python tool/ci/app_build.py setup-flutter 2>&1 | tee build/cloud-validation/reports/flutter-setup.log
+      - name: Resolve Dart packages
+        run: |
+          set -euo pipefail
+          flutter pub get 2>&1 | tee build/cloud-validation/reports/pub-get.log
+      - name: Analyze application and tests
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub lib test integration_test 2>&1 | tee build/cloud-validation/reports/flutter-analyze.log
+      - name: Run complete Flutter unit and widget suite
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --reporter expanded 2>&1 | tee build/cloud-validation/reports/flutter-test.log
+      - name: Upload Flutter validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-validation-logs
+          path: qfli_sql/build/cloud-validation/
+          if-no-files-found: warn
+          retention-days: 14

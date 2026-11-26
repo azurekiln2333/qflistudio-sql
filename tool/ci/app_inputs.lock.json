@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "flutter": {
+    "repository": "https://gitcode.com/CPF-Flutter/flutter_flutter.git",
+    "tag": "3.41.9+ohos-1.0.2",
+    "commit": "62357a93d653bf844f730bb1f4b7cc9e2139d14e",
+    "engine": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
+    "ohosEngine": "4cbeea6a36f7aea39a60f2c5d57b1ffd84bfd106",
+    "dartPrefix": "3.11.5",
+    "tooling": {
+      "repository": "https://gitcode.com/openharmony-sig/fluttertpc_dart_native",
+      "ref": "9d2eaf45940e5042637b3387b18292ed39223a4a",
+      "packages": ["code_assets", "hooks_runner"]
+    }
+  },
+  "core": {
+    "repository": "azurekiln2333/qflistudio-core",
+    "commit": "573d1b6eecf1c2b392ad753264a5a09f62f8335e"
+  },
+  "archives": {
+    "mysql-source": {
+      "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6.tar.gz",
+      "size": 479211975,
+      "sha256": "a1e523dc8be96d18a5ade106998661285ca01b6f5b46c08b2654110e40df2fb7"
+    },
+    "mysql-windows-x64": {
+      "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-winx64.zip",
+      "size": 260772595,
+      "sha256": "b6c152f9f3aaa7294eb47db698e47974d37b261bf3cab4f90dc1243bb5ecd204"
+    },
+    "mysql-macos-arm64": {
+      "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-macos15-arm64.tar.gz",
+      "size": 166683072,
+      "md5": "f297e6f92c9c2d8df7e6ee437639286a",
+      "sha256": null
+    },
+    "mysql-macos-x64": {
+      "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-macos15-x86_64.tar.gz",
+      "size": 171124041,
+      "md5": "e48f65c6d56e5b42efd1867d3097a58d",
+      "sha256": null
+    },
+    "mysql-linux-x64": {
+      "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-linux-glibc2.28-x86_64-minimal.tar.xz",
+      "size": 66009936,
+      "md5": "bd553c0fb9bc3e990a584d02be910f70",
+      "sha256": null
+    }
+  },
+  "ohosTools": {
+    "release": "26.0.0.821",
+    "apiVersion": "26",
+    "sha256": "0cbdf7ac5c1be1e42694d448ffaee0c0be0ba9a948197e2bc5b61ca5bdc481f2",
+    "parts": [
+      {
+        "url": "https://github.com/ErBWs/ohos-sdk/releases/download/26.0.0.821/ohos-sdk-linux-amd64.tar.gz.aa",
+        "size": 1572864000,
+        "sha256": "4321eb328558169e9531594139910a42b1c88057fb09f852be85ff2487e6adbc"
+      },
+      {
+        "url": "https://github.com/ErBWs/ohos-sdk/releases/download/26.0.0.821/ohos-sdk-linux-amd64.tar.gz.ab",
+        "size": 700317187,
+        "sha256": "26e9ae251e761fbc9ec4e7ad780b5b291130e7824af2324167530941e11ad592"
+      }
+    ]
+  },
+  "nativeArtifacts": {
+    "repository": "azurekiln2333/qflistudio-sql",
+    "runId": 43937691966,
+    "expiresAt": "2026-12-01",
+    "artifacts": {
+      "native-android-arm64-v8a": {"id": null, "size": null, "sha256": null},
+      "native-android-x86_64": {"id": null, "size": null, "sha256": null},
+      "native-ohos-arm64": {"id": null, "size": null, "sha256": null}
+    }
+  }
+}

@@ -23,7 +23,7 @@ Unknown files stay unstaged until their owner and purpose are established.
 
 ## CI Layout
 
-The application workflow checks out SQL as `qfli_sql` and shared core as `qflistudio-core`. The dependency path is `../qflistudio-core`; the Dart package name remains `qfli_studio_core`. CI and the target workspace use the same sibling contract. The authorized CORE_REF wave pins published core `1ae4674a4b153701b0c3b3ff04b1a1b77a318611`. The lock records `migrationFinal=true`; SQL validation at this pin remains required. Both workflows explicitly prepare the core in OHOS mode after the unchanged Flutter-OH SDK bootstrap.
+The application workflow checks out SQL as `qfli_sql` and shared core as `qflistudio-core`. The dependency path is `../qflistudio-core`; the Dart package name remains `qfli_studio_core`. CI and the target workspace use the same sibling contract. The authorized CORE_REF wave pins published core `8e031313ffc8d531c5a6b4d131f721f35da04c86`. The lock records `migrationFinal=true`; SQL validation at this pin remains required. Both workflows explicitly prepare the core in OHOS mode after the unchanged Flutter-OH SDK bootstrap.
 
 The native workflow produces Android, OHOS, and iOS native packages. The application workflow produces Android, iOS, OHOS, Linux, Windows, and macOS packages. Both workflows must upload packages and logs with retention settings and keep generated files outside the Git tree or under ignored paths.
 

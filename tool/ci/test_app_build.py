@@ -45,7 +45,7 @@ class AppBuildContractTests(unittest.TestCase):
 
     def test_checked_in_lock_is_resolved_with_published_final_core(self):
         lock = app_build.load_lock(Path(__file__).with_name("app_inputs.lock.json"))
-        self.assertEqual("1ae4674a4b153701b0c3b3ff04b1a1b77a318611", lock["core"]["commit"])
+        self.assertEqual("8e031313ffc8d531c5a6b4d131f721f35da04c86", lock["core"]["commit"])
         self.assertTrue(lock["core"]["migrationFinal"])
         self.assertEqual("final_core_published_consumer_validation_pending", lock["core"]["migrationStatus"])
         expected_archives = {

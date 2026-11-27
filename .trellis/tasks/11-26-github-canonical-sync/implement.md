@@ -1,9 +1,9 @@
 # Execution Plan
 
-## Authorized CORE_REF wave, 2026-11-28
+## Authorized second CORE_REF wave, 2026-11-28
 
-Pin core to `1ae4674a4b153701b0c3b3ff04b1a1b77a318611` under
-`core-ref-wave.md`; this supersedes earlier baseline-pin instructions below.
+Pin core to `8e031313ffc8d531c5a6b4d131f721f35da04c86` under
+`core-ref-wave-2.md`; this supersedes earlier core-pin instructions below.
 Align the lock, workflow/test/intermediate guards and current pin docs in one
 commit. Explicitly prepare the core in OHOS mode after the locked SDK bootstrap.
 Submit the exact clean-main SHA with `allow: []`, then renew target parity/ACK

@@ -16,7 +16,7 @@ does not authorize a new feature, 32-bit port or release acceptance claim.
    A separately reviewed real 32-bit port or explicit product decision is
    required. Do not spoof pointer size or silently remove the target.
 2. **Core pin:** the authorized 2026-11-28 CORE_REF wave uses published
-   `1ae4674a4b153701b0c3b3ff04b1a1b77a318611`, `migrationFinal=true`.
+   `8e031313ffc8d531c5a6b4d131f721f35da04c86`, `migrationFinal=true`.
    The active migration owns this coordinated bump, aligned lock/workflow
    contracts and explicit core preparation. Hosted consumer validation and
    both vendor dependency roots must still be verified at the new SQL SHA.

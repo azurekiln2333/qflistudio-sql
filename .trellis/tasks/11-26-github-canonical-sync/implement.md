@@ -1,5 +1,14 @@
 # Execution Plan
 
+## Authorized CORE_REF wave, 2026-11-28
+
+Pin core to `1ae4674a4b153701b0c3b3ff04b1a1b77a318611` under
+`core-ref-wave.md`; this supersedes earlier baseline-pin instructions below.
+Align the lock, workflow/test/intermediate guards and current pin docs in one
+commit. Explicitly prepare the core in OHOS mode after the locked SDK bootstrap.
+Submit the exact clean-main SHA with `allow: []`, then renew target parity/ACK
+while one Pi observes hosted CI. Core publication is not SQL suite acceptance.
+
 ## Current-source overflow diagnostics, 2026-11-27
 
 This continuation applies `ci-decoupled.md` and `core-320px-overflow.md`.

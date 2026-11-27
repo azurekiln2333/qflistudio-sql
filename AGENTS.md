@@ -41,7 +41,7 @@ They apply to every agent and sub-agent working in this repository.
 ## SQL-specific preservation and validation rules
 
 - Resolve `qfli_studio_core` through `../qflistudio-core`; the editor path is `../qflistudio-core/vendor/re_editor` and the terminal path is `../qflistudio-core/vendor/xterm`. Declare both vendor dependency overrides in the consuming application. Do not modify the shared core from this repository.
-- Core revision `476a30acee21dc486ee2849dd8064a7be665e4d5` is the tested baseline, not the final migration revision. Record the actual immutable revision used by each cloud run.
+- Core revision `1ae4674a4b153701b0c3b3ff04b1a1b77a318611` is the published migration pin authorized by the CORE_REF wave. Record the actual immutable revision used by each cloud run; core publication does not establish SQL validation success.
 - Do not download build inputs or run local dependency resolution, product analysis, curriculum validation, resource generation, packaging, or signing. Use GitHub-hosted Actions runners.
 - Only explicitly approved lightweight text lint may run locally. It is not product test evidence. Report the exact exit code and any baseline findings.
 - Distinguish successful jobs from failed or skipped jobs. Packaging does not prove installation or device acceptance. Historical evidence does not validate the current source.

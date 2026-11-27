@@ -15,11 +15,11 @@ does not authorize a new feature, 32-bit port or release acceptance claim.
    `45969358175`, ARMv7 job `140405804894`, also failed. Preserve the guard.
    A separately reviewed real 32-bit port or explicit product decision is
    required. Do not spoof pointer size or silently remove the target.
-2. **Core pin:** migration uses
-   `476a30acee21dc486ee2849dd8064a7be665e4d5`, `migrationFinal=false`.
-   Perform the coordinated `CORE_REF bump after the final core push` once core
-   publishes its reviewed immutable SHA. Update lock/workflow contracts and
-   verify both vendor dependency roots on GitHub.
+2. **Core pin:** the authorized 2026-11-28 CORE_REF wave uses published
+   `1ae4674a4b153701b0c3b3ff04b1a1b77a318611`, `migrationFinal=true`.
+   The active migration owns this coordinated bump, aligned lock/workflow
+   contracts and explicit core preparation. Hosted consumer validation and
+   both vendor dependency roots must still be verified at the new SQL SHA.
 3. **Platform packages:** preserve latest per-platform run/job/artifact records
    in the migration research. Retry packaging blocked by required ARMv7 after
    its product decision; do not equate source/log/native evidence with an

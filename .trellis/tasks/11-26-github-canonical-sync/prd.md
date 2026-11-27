@@ -40,6 +40,12 @@ Make GitHub the canonical source for the SQL product repository, preserve all in
 
 ## Acceptance Criteria
 
+The 2026-11-28 `core-ref-wave.md` ruling authorizes published core pin
+`1ae4674a4b153701b0c3b3ff04b1a1b77a318611` and supersedes the baseline pin
+below. Align the lock, checkout, guards and current pin documentation in one
+commit. Apply the core consumer preparation contract, then require the ordinary
+exact-SHA gate, target parity/ACK and hosted SQL suite before `done.json`.
+
 The later `ci-decoupled.md` and `core-320px-overflow.md` decisions separate
 source migration from CI completion. SQL source and target are accepted at
 `d42e14dfc225c9e4a26d5273782a607bfe73d458`, tree

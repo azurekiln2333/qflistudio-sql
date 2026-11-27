@@ -226,9 +226,11 @@ before this collection step.
 - Flutter-OH tag `3.41.9+ohos-1.0.2` builds every platform. The app uses
   `TargetPlatform.ohos`, which upstream Flutter does not define.
 - SQL checks out as `qfli_sql/`; `azurekiln2333/qflistudio-core` checks out as
-  sibling `qflistudio-core/` at tested baseline
-  `476a30acee21dc486ee2849dd8064a7be665e4d5`. The candidate must keep
-  `migrationFinal=false`. This is not final core migration acceptance.
+  sibling `qflistudio-core/` at the published migration pin
+  `1ae4674a4b153701b0c3b3ff04b1a1b77a318611`. The candidate must keep
+  `migrationFinal=true`, recording core publication, not SQL test acceptance.
+  Both workflows invoke the core preparation script in `ohos` mode after
+  SDK bootstrap, preserving the OHOS view for every Flutter-OH platform.
   The Dart package remains `qfli_studio_core`, resolved from
   `../qflistudio-core`; `re_editor` resolves from its `vendor/re_editor`.
 - Android and OHOS select fresh native producers from the same app workflow run.

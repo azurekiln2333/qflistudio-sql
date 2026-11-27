@@ -71,7 +71,7 @@ jobs:
               print(f'helper_ready={str(ready).lower()}', file=output)
               print(f"core_repository={core['repository']}", file=output)
               print(f"core_commit={core['commit']}", file=output)
-          print(json.dumps({'helperReady': ready, 'core': core, 'scope': 'tested baseline, not final core migration acceptance'}))
+          print(json.dumps({'helperReady': ready, 'core': core, 'scope': 'published final core pin; consumer validation pending'}))
           if not ready:
               print('::notice::Bootstrap-only validation: application helper is not present, so Flutter analysis/tests have not run.')
           PY
@@ -170,7 +170,7 @@ jobs:
         with:
           path: qfli_sql
           persist-credentials: false
-      - name: Checkout tested shared core pin
+      - name: Checkout published final shared core pin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ needs.contracts.outputs.core_repository }}
@@ -185,6 +185,13 @@ jobs:
           set -euo pipefail
           mkdir -p build/cloud-validation/reports
           python tool/ci/app_build.py setup-flutter 2>&1 | tee build/cloud-validation/reports/flutter-setup.log
+      - name: Prepare the shared core for the pinned Flutter-OH SDK
+        run: |
+          set -euo pipefail
+          python -B ../qflistudio-core/tool/ci/prepare_flutter_core.py \
+            --flavor ohos --sdk-root "$QFLI_FLUTTER_ROOT" \
+            --sdk-revision 62357a93d653bf844f730bb1f4b7cc9e2139d14e 2>&1 \
+            | tee build/cloud-validation/reports/core-preparation.log
       - name: Resolve Dart packages
         run: |
           set -euo pipefail

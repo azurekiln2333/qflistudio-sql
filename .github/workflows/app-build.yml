@@ -152,8 +152,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: azurekiln2333/qflistudio-core
-          # Tested baseline only; the lock keeps migrationFinal=false.
-          ref: 476a30acee21dc486ee2849dd8064a7be665e4d5
+          # Published final core pin; consumer validation is recorded separately.
+          ref: 1ae4674a4b153701b0c3b3ff04b1a1b77a318611
           path: qflistudio-core
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -178,8 +178,8 @@ jobs:
           assert hashlib.sha256(candidate.read_bytes()).hexdigest() == expected, 'Candidate differs between resolver and packaging job'
           lock = json.loads(candidate.read_text(encoding='utf-8'))
           assert lock['core']['repository'] == 'azurekiln2333/qflistudio-core'
-          assert lock['core']['commit'] == '476a30acee21dc486ee2849dd8064a7be665e4d5', 'Core pin differs from tested baseline'
-          assert lock['core']['migrationFinal'] is False, 'Final core migration is not accepted'
+          assert lock['core']['commit'] == '1ae4674a4b153701b0c3b3ff04b1a1b77a318611', 'Core pin differs from the published final revision'
+          assert lock['core']['migrationFinal'] is True, 'Published final core pin is required'
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
               print(f'QFLI_APP_INPUTS_LOCK={candidate.resolve()}', file=output)
           print(f'All packaging helpers use shared input lock SHA-256: {expected}')
@@ -231,6 +231,15 @@ jobs:
           fi
       - name: Bootstrap the pinned Flutter-OH SDK
         run: python tool/ci/app_build.py setup-flutter
+      - name: Prepare the shared core for the pinned Flutter-OH SDK
+        run: |
+          set -euo pipefail
+          reports="build/app-artifacts/${{ matrix.artifact }}/reports"
+          mkdir -p "$reports"
+          python -B ../qflistudio-core/tool/ci/prepare_flutter_core.py \
+            --flavor ohos --sdk-root "$QFLI_FLUTTER_ROOT" \
+            --sdk-revision 62357a93d653bf844f730bb1f4b7cc9e2139d14e 2>&1 \
+            | tee "$reports/core-preparation.log"
       - name: Stage verified native inputs
         env:
           # Only the Android and OHOS jobs download native runtime artifacts.

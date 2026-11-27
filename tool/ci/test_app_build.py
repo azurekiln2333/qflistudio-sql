@@ -43,11 +43,11 @@ class AppBuildContractTests(unittest.TestCase):
                          {row["artifact"] for row in matrix["include"]})
         self.assertEqual({"ios"}, {row["platform"] for row in app_build.plan("ios")["include"]})
 
-    def test_checked_in_lock_is_resolved_baseline_with_pending_migration(self):
+    def test_checked_in_lock_is_resolved_with_published_final_core(self):
         lock = app_build.load_lock(Path(__file__).with_name("app_inputs.lock.json"))
-        self.assertEqual("476a30acee21dc486ee2849dd8064a7be665e4d5", lock["core"]["commit"])
-        self.assertFalse(lock["core"]["migrationFinal"])
-        self.assertEqual("tested_baseline_final_migration_pending", lock["core"]["migrationStatus"])
+        self.assertEqual("1ae4674a4b153701b0c3b3ff04b1a1b77a318611", lock["core"]["commit"])
+        self.assertTrue(lock["core"]["migrationFinal"])
+        self.assertEqual("final_core_published_consumer_validation_pending", lock["core"]["migrationStatus"])
         expected_archives = {
             "mysql-macos-arm64": "56ac9150b9d8fc757a36a2661a1214f5b09e5352d0a220e7a6c302685a5fca10",
             "mysql-macos-x64": "257d36d7ae26c4d1cc616dacf58cd1498c9b3b6dc592f90a63d7e7ecd83be844",

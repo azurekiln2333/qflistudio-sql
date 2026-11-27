@@ -54,8 +54,8 @@ def main() -> None:
         raise RuntimeError("Flutter intermediate architecture does not match this job")
     lock_path = Path(os.environ["QFLI_APP_INPUTS_LOCK"])
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    if lock["core"].get("migrationFinal") is not False:
-        raise RuntimeError("Final core migration is not accepted")
+    if lock["core"].get("migrationFinal") is not True:
+        raise RuntimeError("Published final core pin is required")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     if revision != os.environ["GITHUB_SHA"]:
         raise RuntimeError("Flutter intermediate checkout differs from the workflow event revision")

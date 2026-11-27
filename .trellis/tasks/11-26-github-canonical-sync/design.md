@@ -23,7 +23,7 @@ Unknown files stay unstaged until their owner and purpose are established.
 
 ## CI Layout
 
-The application workflow checks out SQL as `qfli_sql` and shared core as `qflistudio-core`. The dependency path is `../qflistudio-core`; the Dart package name remains `qfli_studio_core`. CI and the target workspace use the same sibling contract. Core owner w63:p1 published tested baseline `476a30acee21dc486ee2849dd8064a7be665e4d5`. Independent SQL CI may use that immutable baseline. It is not final core migration acceptance; the final pin is reviewed when the core owner publishes it.
+The application workflow checks out SQL as `qfli_sql` and shared core as `qflistudio-core`. The dependency path is `../qflistudio-core`; the Dart package name remains `qfli_studio_core`. CI and the target workspace use the same sibling contract. The authorized CORE_REF wave pins published core `1ae4674a4b153701b0c3b3ff04b1a1b77a318611`. The lock records `migrationFinal=true`; SQL validation at this pin remains required. Both workflows explicitly prepare the core in OHOS mode after the unchanged Flutter-OH SDK bootstrap.
 
 The native workflow produces Android, OHOS, and iOS native packages. The application workflow produces Android, iOS, OHOS, Linux, Windows, and macOS packages. Both workflows must upload packages and logs with retention settings and keep generated files outside the Git tree or under ignored paths.
 
@@ -31,9 +31,9 @@ Main pushes and pull requests run cloud validation. Manual dispatch retains targ
 
 ## Target Handoff
 
-The core-last and SQL-specific orchestra decisions of 2026-11-27 permit
-migration completion on pinned core `476a30a`. A later final-core bump is
-follow-up work. The upstream Oracle ARMv7 guard remains intact, with dependent
+The 2026-11-28 CORE_REF wave supersedes the earlier `476a30a` baseline pin.
+The published pin requires a new gate, target parity/ACK and hosted suite.
+The upstream Oracle ARMv7 guard remains intact, with dependent
 packaging gaps recorded truthfully. Signing/install/device and full Linux
 closure acceptance are follow-ups. These decisions supersede earlier waiting
 conditions without changing product scope or inventing platform success.

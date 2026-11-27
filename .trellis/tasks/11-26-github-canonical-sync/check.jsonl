@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend and CI quality rules for final audit."}
+{"file": ".trellis/tasks/11-26-github-canonical-sync/research/initial-audit.md", "reason": "Read-only audit evidence and unresolved CI/remote risks."}
+{"file": ".trellis/spec/backend/native-ci.md", "reason": "Native CI artifact and provenance checks."}

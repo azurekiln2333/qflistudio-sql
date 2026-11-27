@@ -19,6 +19,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Error Handling](./error-handling.md) | Error types, handling strategies | To fill |
 | [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
 | [Logging Guidelines](./logging-guidelines.md) | Structured logging, log levels | To fill |
+| [Cloud Execution](./cloud-execution.md) | Hosted execution, artifact identity, publication gate and preservation | Required; platform acceptance tracked separately |
 | [SQL Query Library](./sql-query-library.md) | Query persistence and filesystem failure behavior | Documented |
 | [SQLite Workspace](./sql-workspace.md) | Stable grid identity and fixed-offset paging | Documented |
 | [Mobile Native CI](./native-ci.md) | Hosted OHOS/Android/iOS native builds and artifact contracts | Remote builds and downloaded artifacts verified; device acceptance separate |
@@ -34,6 +35,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 
 ## Pre-Development Checklist
 
+- Read Cloud Execution before all CI, packaging, migration and validation work.
 - Read SQLite Native Runtime for SQLite engine, FFI and packaging changes.
 - Read Oracle Desktop Runtime for local MySQL client, lifecycle or desktop packaging changes.
 - Read Oracle Android Runtime for Android Oracle build, installation and lifecycle changes.
@@ -41,7 +43,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 
 ## Quality Check
 
-- Run the native engine and existing SQL tests; see SQLite Native Runtime for
+- Run the native engine and existing SQL tests on GitHub-hosted runners only; see SQLite Native Runtime for
   platform verification requirements and explicit environment skips.
 - For local Oracle changes, run the real lifecycle checks and typed adapter tests
   described in Oracle Desktop Runtime. Preserve OHOS C++ symbols.

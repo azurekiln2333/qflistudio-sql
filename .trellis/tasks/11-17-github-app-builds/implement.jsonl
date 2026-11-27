@@ -1,0 +1,10 @@
+{"file":".trellis/spec/backend/native-ci.md","reason":"Existing native CI contracts: pinned inputs, artifact layout, upload rules to follow and extend"}
+{"file":".trellis/spec/backend/mysql-android-runtime.md","reason":"Android stager, Gradle gate and per-ABI APK build contract"}
+{"file":".trellis/spec/backend/mysql-ohos-runtime.md","reason":"OHOS runtime package layout and Hvigor staging contract"}
+{"file":".trellis/spec/backend/ohos-audit-packaging.md","reason":"OHOS HAP packaging and audit expectations"}
+{"file":".trellis/spec/backend/mysql-desktop-runtime.md","reason":"Windows, Linux and macOS Oracle bundle layout and runtime discovery"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Evidence and reporting rules: no unverified pass claims"}
+{"file":".trellis/tasks/11-17-github-app-builds/research/toolchain-and-sibling-patterns.md","reason":"Flutter-OH bootstrap, OHOS tools, sibling helper and workflow patterns to adapt"}
+{"file":".trellis/tasks/11-17-github-app-builds/research/mobile-app-build-inputs.md","reason":"Android and OHOS staging inputs, commands and outputs"}
+{"file":".trellis/tasks/11-17-github-app-builds/research/apple-app-build-inputs.md","reason":"macOS and iOS inputs, Xcode overrides, signing and inspection commands"}
+{"file":".trellis/tasks/11-17-github-app-builds/research/desktop-app-build-inputs.md","reason":"Windows and Linux inputs, CMake wiring, bundle layout and unknowns"}

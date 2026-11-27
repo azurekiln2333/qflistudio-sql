@@ -7,7 +7,37 @@ QFLISQLab 是用 Flutter 编写的离线 SQL 集成开发环境。
 应用也可在本机启动内置的 Oracle MySQL 服务端。
 应用自带 SQL 课程。
 使用应用不需要网络、云账号或外部 SQL 服务端。
-本仓库是独立语言应用家族中的 SQL 产品，所有成员共用 `qfli_studio_core` 包。构建前请先读 [并行检出与依赖](#并行检出与依赖)。
+本仓库是独立语言应用家族中的 SQL 产品，所有成员共用 `qfli_studio_core` 包。
+
+## 代理开发规则
+
+所有代理与子代理都须遵守本节规则。
+构建与测试只准在 GitHub 托管执行器执行。
+依赖安装与还原只准在该执行器执行。
+SDK 安装也只准在该执行器执行。
+代理不得在本机执行基准测试。
+代理不得在本机启动模拟器。
+代理不得在本机编译原生代码。
+代理不得在本机安装、解析或还原依赖。
+代理不得在本机安装 SDK。
+代理不得下载构建产物、安装包、SDK 或构建缓存。
+代理不得在本机下载工具链、依赖包或构建输入。
+代理不得在本机执行会产生输出的工具命令。
+这些工具包括 `Flutter`、`Dart`、`Gradle`、`CMake`、`Ninja`、`Xcode` 与 `Hvigor`。
+此限制也适用于包管理器。
+
+代理可以在本机读取与编辑源码。
+代理可以检查 Git 元数据与文本。
+本机 lint 仅限轻量文本检查。
+文本 lint 不代表构建或测试通过。
+请通过仓库的 GitHub Actions 工作流验证产品。
+请通过 GitHub API 或日志读取结果。
+产物必须留在 GitHub。
+请在 Trellis 记录不可变的源码版本。
+请记录执行编号、作业结论与摘要值。
+请记录签名限制。
+完整代理规则见 [AGENTS.md](AGENTS.md)。
+本文与链接中的本机命令不授权代理执行。
 
 ## 产品简介
 
@@ -126,75 +156,38 @@ MySQL 的许多 DDL 会隐式提交事务。脚本出错时前面改动可能留
 
 ## 并行检出与依赖
 
-`pubspec.yaml` 通过相对路径依赖共享核心与内置编辑器。
-请把 `qfli_studio_core` 检出为同级目录。
-请在本仓库解析依赖。
+`pubspec.yaml` 使用相对路径依赖共享核心与内置编辑器。
+Dart 包名为 `qfli_studio_core`。
+核心检出目录为 `../qflistudio-core`。
+`re_editor` 路径为 `../qflistudio-core/vendor/re_editor`。
+GitHub Actions 会在托管执行器检出两个仓库。
+GitHub Actions 会在该执行器解析依赖。
+代理不得在本机解析依赖。
 
-```text
-checkout-parent/
-  qfli_studio_core/
-  qfli_sql/
-```
-
-内置编辑器路径为 `../qfli_studio_core/vendor/re_editor`。
-
-```bash
-flutter pub get
-```
-
-共享核心由其他负责人维护。它也会同时改动。需要带 Dart `^3.11.5` 的 Flutter SDK。鸿蒙构建还需要 Flutter 鸿蒙分支、已安装的 DevEco Studio 与签名身份。
-不要从本仓库修改 `../qfli_studio_core`。请记录实际使用的核心版本。
+已验证核心基线为
+`476a30acee21dc486ee2849dd8064a7be665e4d5`。
+最终迁移版本仍待确认。
+不得把此基线描述为最终版本。
+不得从本仓库修改共享核心。
 
 ## 构建与执行
 
-请先在仓库根目录解析依赖。
-
-```bash
-flutter pub get
-flutter run -d <device-id>
-flutter build windows
-```
-
-桌面目标还有 `linux` 与 `macos`。
-鸿蒙审计打包用仓库自带脚本。脚本构建独立的审计包。脚本随后逐字节恢复原始配置。
-执行前请先读 [`ohos-audit-packaging.md`](.trellis/spec/backend/ohos-audit-packaging.md)。
-
-```powershell
-& tool/ohos/build_audit_hap.ps1 -Target <entry>.dart -Architecture ohos-arm64
-& tool/ohos/sign_audit_hap.ps1 -DeviceUdid <actual-device-udid>
-```
-
-打包成功不代表安装成功。打包成功也不代表可以执行。
-Oracle 数据是独立构建。请先构建固定的原生产物。请再构建应用。`native/CMakeLists.txt` 与 Hvigor 都要求受支持 ABI 的真实包。缺少原生产物时 arm64 构建失败。
-不支持的架构改为构建 `native/src/qfli_mysql_unavailable.cpp`。该文件返回显式不可用结果。它不使用替代引擎。
+代理不得在本机下载构建输入。
+代理不得在本机编译应用。
+代理不得在本机执行应用。
+GitHub Actions 托管执行器负责安装依赖。
+GitHub Actions 托管执行器负责编译与打包。
+请查看 Actions 日志与产物报告。
+工作流说明见[移动平台云构建](native/CI.md)。
 
 ## 测试与静态检查
 
-```bash
-flutter analyze --no-pub lib test integration_test
-flutter test --no-pub
-```
-
-聚焦测试位于 `test/`。平台允许时测试使用真实引擎。平台不允许时测试注入 `MethodChannel`。
-`test/sqlite_ffi_test.dart` 验证真实 SQLite 的持久化、事务、边界与上限。
-`test/sql_code_analyzer_test.dart` 验证真实 FFI 的 `validate` 路径。
-`test/sql_terminal_commands_test.dart` 与 `test/sql_offline_policy_test.dart` 验证终端与离线拒绝。
-`test/sql_curriculum_test.dart` 与 `test/sql_curriculum_native_coverage_test.dart` 验证资源覆盖。
-需要真实原生库或设备的测试会打印显式跳过。跳过不算通过。请把不可用跳过与通过分开记录。
-
-```powershell
-& native/tests/run-sql-validation-test.ps1
-& native/tests/check-ohos-sql-napi-syntax.ps1
-```
-
-第一个脚本对真实内置 SQLite 执行隔离验证核心。
-第二个脚本为 arm64 与 x86_64 做编译检查。检查选项为 `-Wall -Wextra -Werror`。
-缺少 DevEco SDK 时第二个脚本打印 `SKIP` 并返回 0。语法检查不是执行验收。Oracle 宿主验证与前置条件见 `native/tests/README.md`。集成测试需要已连接设备。入口在 `integration_test/`。
-平台 ArkTS 离线策略检查不需要设备：
-
-```bash
-node tool/test_sql_offline_platform.cjs
-```
+代理不得在本机执行产品检查或测试套件。
+GitHub Actions 托管执行器负责产品测试。
+请检查测试日志，并区分通过、失败与跳过。
+跳过不代表通过。
+本机允许轻量文本 lint。
+文本 lint 不代表产品测试通过。
 
 ## 原生引擎与文档
 
@@ -204,7 +197,9 @@ node tool/test_sql_offline_platform.cjs
 `native/mysql/` 存放 Oracle 服务端补丁、交叉构建脚本、打包与子进程入口。`native/tests/` 存放验证工具。
 `native/README.md` 仍只描述两个 NAPI 函数。该说明已过期。实际桥接暴露五个方法。
 Oracle 原生文档：[鸿蒙 arm64 服务端移植](native/mysql/README.md)、[Windows 与 Linux 本机准备](native/mysql/desktop/README.md)、[Android Bionic 构建](native/mysql/android/README.md)。
-移动平台构建见[移动平台云构建](native/CI.md)。产物从 GitHub Actions 下载。
+移动平台构建见[移动平台云构建](native/CI.md)。
+产物必须留在 GitHub Actions。
+代理只读取日志与产物报告。
 
 ## 离线边界
 
@@ -221,17 +216,20 @@ INTERNET 权限用于同机 TCP 共享。
 
 ## 课程与发布资源
 
-课程源文件位于 `tool/sql_curriculum/lessons/track_*.py`。`assets/content/` 下的 JSON 由这些源文件创建。
+课程验证只准在 GitHub 托管执行器执行。
+发布资源创建只准在该执行器执行。
+代理不得在本机执行课程检查脚本。
+代理不得在本机执行课程验证脚本。
+代理不得在本机执行资源创建脚本。
 
-```bash
-python tool/sql_curriculum/coverage.py
-python tool/sql_curriculum/validate_content.py
-python tool/sql_curriculum/validate_assets.py
-```
+课程源文件位于 `tool/sql_curriculum/lessons/track_*.py`。`assets/content/` 下的 JSON 由这些源文件创建。
 
 本检出的内容计数：126 个教程、126 个示例（120 SQLite 与 6 MySQL）、246 条练习答案、372 个执行分母中的脚本。
 `tool/sql_curriculum/build_content.py` 重新创建发布资源。
-该脚本没有 `--help` 解析器。传入 `--help` 仍会重写资源。请先读源码。请按需执行脚本。原生覆盖测试拒绝源与输出漂移。它也拒绝未知引擎。引擎过滤不会缩小分母。
+该脚本没有 `--help` 解析器。传入 `--help` 仍会重写资源。
+请先读源码。
+请只在 GitHub 托管执行器执行该脚本。
+原生覆盖测试拒绝源与输出漂移。它也拒绝未知引擎。引擎过滤不会缩小分母。
 
 ## 当前验收状态
 

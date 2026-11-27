@@ -80,20 +80,97 @@ app.*.map.json
 /.qoder/
 /.workbuddy-ai/
 /.zcode/
+/.dsh/*
+!/.dsh/DSH.md
+!/.dsh/skills/
+/.dsh/skills/*
+!/.dsh/skills/trellis-continue/
+!/.dsh/skills/trellis-finish-work/
+!/.dsh/skills/trellis-start/
+/.dsh/skills/trellis-continue/*
+/.dsh/skills/trellis-finish-work/*
+/.dsh/skills/trellis-start/*
+!/.dsh/skills/trellis-continue/SKILL.md
+!/.dsh/skills/trellis-finish-work/SKILL.md
+!/.dsh/skills/trellis-start/SKILL.md
 
-# Local Trellis/agent runtime metadata. Committed task artifacts remain visible.
-/.agents/
-/.dsh/
-/.trellis/.gitignore
-/.trellis/.template-hashes.json
-/.trellis/.version
-/.trellis/agents/
-/.trellis/config.yaml
-/.trellis/scripts/
-/.trellis/spec/
-/.trellis/tasks/00-bootstrap-guidelines/
-/.trellis/workflow.md
-/.trellis/workspace/
+# Versioned skill instructions and reference Markdown, not tool runtime data.
+/.agents/*
+!/.agents/skills/
+/.agents/skills/**
+!/.agents/skills/**/
+!/.agents/skills/**/*.md
+
+# Durable Trellis allowlist. Unknown roots and file types stay local.
+/.trellis/*
+!/.trellis/.gitignore
+!/.trellis/config.yaml
+!/.trellis/workflow.md
+!/.trellis/agents/
+/.trellis/agents/*
+!/.trellis/agents/check.md
+!/.trellis/agents/implement.md
+!/.trellis/scripts/
+/.trellis/scripts/**
+!/.trellis/scripts/**/
+!/.trellis/scripts/**/*.py
+!/.trellis/spec/
+/.trellis/spec/**
+!/.trellis/spec/**/
+!/.trellis/spec/**/*.md
+!/.trellis/tasks/
+/.trellis/tasks/**
+!/.trellis/tasks/**/
+!/.trellis/tasks/**/*.md
+!/.trellis/tasks/**/task.json
+!/.trellis/tasks/**/implement.jsonl
+!/.trellis/tasks/**/check.jsonl
+!/.trellis/workspace/
+/.trellis/workspace/**
+!/.trellis/workspace/**/
+!/.trellis/workspace/**/*.md
+
+# Add reviewed research JSON/TXT exceptions by exact path, never wholesale.
+# Inventory: all 24 research JSON/TXT files are already tracked; preserve them.
+# Ignore patterns do not remove tracked progress or sanitize tracked secrets.
+
+# Defense after allowlisting: hidden state, raw data, caches and generated output.
+/.agents/**/.*
+/.dsh/**/.*
+/.trellis/**/.*
+!/.trellis/.gitignore
+/.trellis/**/__pycache__/
+/.trellis/**/node_modules/
+/.trellis/**/cache/
+/.trellis/**/logs/
+/.trellis/**/sessions/
+/.trellis/**/runtime/
+/.trellis/**/raw/
+/.trellis/**/raw-*
+# Reviewed narrative only; raw evidence and other raw-* paths stay ignored.
+!/.trellis/tasks/10-15-sql-release-readiness/research/raw-evidence-preservation.md
+/.trellis/**/device-inventory.*
+/.trellis/**/build/
+/.trellis/**/dist/
+/.trellis/**/out/
+/.trellis/**/downloads/
+/.trellis/**/artifacts/
+/.trellis/**/backups/
+/.trellis/**/credentials*
+/.trellis/**/secrets*
+/.agents/**/__pycache__/
+/.agents/**/node_modules/
+/.agents/**/cache/
+/.agents/**/logs/
+/.agents/**/sessions/
+/.agents/**/runtime/
+/.agents/**/raw/
+/.agents/**/build/
+/.agents/**/dist/
+/.agents/**/out/
+/.agents/**/backups/
+/.agents/**/credentials*
+/.agents/**/secrets*
 
 # Local diagnostic exports and shell inspection fragments
 /_*.txt
@@ -108,3 +185,36 @@ app.*.map.json
 /.gitstatus.txt
 /.gs.txt
 /.st.txt
+/research/tmp-status.txt
+
+# Machine-local configuration, signing material, credentials and backups.
+# Existing tracked files remain tracked and require separate owner review.
+**/local.properties
+/pubspec_overrides.yaml
+**/build-profile.json5
+**/key.properties
+**/keystore.properties
+**/signing.properties
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.crt
+*.mobileprovision
+*.provisionprofile
+*.bak
+*.bak.*
+*.backup
+*.backup.*
+*.orig
+*.rej
+*~
+*.tmp
+*.new
+**/.backup-*/
+**/__pycache__/

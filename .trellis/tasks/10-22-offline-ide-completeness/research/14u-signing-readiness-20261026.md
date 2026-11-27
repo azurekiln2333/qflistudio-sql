@@ -23,9 +23,9 @@ The destination shown follows the historical non-installing OHOS transfer. Root 
 ### Signing material: configured SQL identity is absent
 
 `ohos/AppScope/app.json5:3` declares `com.azurekiln.qfli.sqlab`.
-`ohos/build-profile.json5:22`, `:25`, and `:27` reference this common stem beneath `C:/Users/lichengyu/.ohos/config/`:
+`ohos/build-profile.json5:22`, `:25`, and `:27` reference this common stem beneath `<private-signing-directory>`:
 
-`default_ohos_atLNRYMqojeWBzAE5Xsd0aBTQux6Ptm1YtuqBYW5IQg=`
+`<private-signing-file-stem>`
 
 All three configured paths are absent:
 

@@ -309,3 +309,15 @@ Built OHOS and Android Oracle/SQLite plus iOS SQLite on GitHub. Verified downloa
 ### Next Steps
 
 - Download accepted artifacts before their December 1, 2026 expiry. Device/application integration remains separate.
+
+## Session 9: GitHub migration preservation and cloud workflow review
+
+Date: 2026-11-27. Task: `.trellis/tasks/11-26-github-canonical-sync` remains in progress.
+
+Prepared the SQL source migration with Herdr p2/p3/p4/p6 ownership. Preserved durable Trellis runtime source, skills, specs, active/archived tasks and journals while excluding local session state, credentials and outputs. Privately preserved 50 local output/config paths, 30 tracked captures, 15 detached-worktree exceptions, the original signing profile and seven narrative originals. Production databases and shared WSL distributions remain untouched.
+
+P2 restored the seven-command application helper and native provenance contracts. P3 connected selected reusable native producers, a shared resolved lock and bounded Android intermediate evidence. P4 independently reviewed frozen source and policy changes. P6 versioned the exact parent cloud-only rules and prepared unsigned/current-source redactions. Main/target sibling contract is `qflistudio-core`; the Dart package name is unchanged.
+
+Only source/text/Git inspection and approved text lint ran locally. Hosted fixtures are defined, not yet executed for this source. Bootstrap 77ccdd1913ea6992b482cb37726e24ad76d6ecec / run 45816028439 passed only its limited contracts/input resolution; Flutter was skipped. The final run and publication identities belong in the task handoff/status files.
+
+Acceptance remains incomplete: upstream MySQL 8.4.6 rejects ARMv7 pointers, which blocks default all/Android; core 476a30acee21dc486ee2849dd8064a7be665e4d5 is a tested baseline only; non-Android Flutter intermediate collection and six-platform installer proof remain open. Do not archive the task or claim a clean final target before verified gate publication and equality checks. No direct push, WSL deletion, product execution or history rewrite was performed.

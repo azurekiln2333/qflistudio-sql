@@ -86,7 +86,7 @@ debug profile.
 ### 2.3 Device identity (read-only)
 
 ```
-udid: 454D55057494E058383602DD9C05BCD9E4026BE286E3F6B3CC57700000000000
+udid: <redacted-device-udid>
 product: emulator   api: 26   abilist: x86_64   fullname: OpenHarmony-7.0.0.105
 software: 7.0.0.107(SP8DEVC00E999R4P11)
 ```
@@ -118,7 +118,7 @@ Copy `<SDK>\UnsgnedDebugProfileTemplate.json` to `<TMP>\sql-debug-profile.json` 
 | field | from | to |
 | --- | --- | --- |
 | `bundle-info.bundle-name` | `com.OpenHarmony.app.test` | `com.azurekiln.qfli.sqlab` |
-| `debug-info.device-ids` | the two template UDIDs | `["454D55057494E058383602DD9C05BCD9E4026BE286E3F6B3CC57700000000000"]` |
+| `debug-info.device-ids` | the two template UDIDs | `["<redacted-device-udid>"]` |
 | `validity.not-before` | 1610519532 (expired) | current epoch (or now − 1 day) |
 | `validity.not-after` | 1705127532 (expired) | now + 180 days (any window covering the test run) |
 | `uuid` | template value | any fresh UUID (optional but tidy) |

@@ -7,7 +7,9 @@ Applies to every agent modifying or validating SQL and to migration of its Git a
 ## 2. Signatures
 
 - `gh workflow run cloud-validation.yml --repo azurekiln2333/qflistudio-sql --ref main -f resolve_inputs=true -f native_run_id=43937691966 -f full_validation=false`
-- `python tool/ci/resolve_app_inputs.py --output-dir <runner-temp-directory> --native-run-id <run-id> --native-target available` (GitHub runner only)
+- `python tool/ci/resolve_app_inputs.py --output-dir <runner-temp-directory> --native-run-id <run-id> --native-target <available|all|android|ohos|none> [--allow-current-run] [--archives <missing|all|none>]` (GitHub runner only)
+- `python tool/ci/app_build.py <setup-flutter|setup-ohos|stage|build|inspect|finalize>` consumes the reviewed lock through `QFLI_APP_INPUTS_LOCK`. Workflow steps persist that variable through `GITHUB_ENV`.
+- Publication: write `D:/MyNewProjects/_orchestra/push/qflistudio-sql.json` with `{ "repo": "qflistudio-sql", "commit": "<full SHA>", "allow": [] }`. The coordinator reads the matching result file. Do not invoke `git push` directly.
 - Local inspection: `git status`, `git ls-remote --heads <explicit-url>`, `git diff`, `gh run view`, and text/hash inventory.
 
 ## 3. Contracts
@@ -15,6 +17,12 @@ Applies to every agent modifying or validating SQL and to migration of its Git a
 The resolver requires `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. It streams archive bytes on the runner, verifies existing size/digest anchors, and emits a candidate lock under runner temporary storage. It never replaces the tracked input lock or commits changes.
 
 Native artifact records bind artifact ID, SHA-256, source SHA, producer job, run ID and expiry. An overall failed run can contain a successful producer job. Validate that producer and its artifact, not only the aggregate result.
+
+For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
+
+Every app row downloads the same `app-input-resolution` candidate to runner temporary storage and verifies its SHA-256 before helper execution. The core checkout sibling is `qflistudio-core`; the Dart package remains `qfli_studio_core`. The tested baseline is qualified with `migrationFinal=false` until final core handoff. Update the lock, workflow assertions and intermediate contract together when that handoff arrives.
+
+Native source evidence uses an exact 57-file allowlist, not a full repository archive. Six explicit source/evidence upload paths include the member report and provenance checksums. Android Flutter intermediate evidence contains only the ABI-specific `app.so`, manifest and checksums, is bounded at 256 MiB, and has seven-day retention. Validate platform, source, lock, repository, run ID and attempt before stamping evidence. Other artifacts retain 14 days. Non-Android Flutter intermediates remain an explicit implementation gap.
 
 Durable Trellis specs, scripts, skills, tasks and journals must survive cloning. Ignore local identity, session pointers, caches, logs containing private data, SDKs and generated binaries. A clean Git status alone does not prove completeness when durable roots are ignored.
 
@@ -26,6 +34,10 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | Missing archive trust anchor | Refuse hash generation |
 | Wrong archive size/digest | Fail without promoting candidate |
 | Failed/missing native producer or expired artifact | Fail required target |
+| Current PR API head differs from authenticated merge checkout | Keep both identities; validate their event relationship |
+| Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
+| Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard; fail required target and record blocked acceptance |
+| Historical signing values or device captures | Preserve privately; sanitize current source without rewriting history |
 | Dirty detached worktree whose HEAD is already merged | Preserve uncommitted deltas before cleanup |
 | Database backup inside ignored build directory | Exclude from Git and preserve for owner review |
 
@@ -37,7 +49,7 @@ Bad: describe missing tests, unsigned iOS archives, or a pending core migration 
 
 ## 6. Tests Required
 
-Run resolver fixtures, Python syntax, shell syntax, workflow lint, Flutter analysis/tests and platform package checks only in GitHub Actions. Resolver fixtures assert local/self-hosted refusal, missing anchors, size mismatch, expired artifacts, source mismatch and successful jobs inside failed runs.
+Run resolver fixtures, Python syntax, shell syntax, workflow lint, Flutter analysis/tests and platform package checks only in GitHub Actions. Resolver fixtures assert local/self-hosted refusal, missing anchors, size mismatch, expired artifacts, source mismatch and successful jobs inside failed runs. Helper/resolver fixtures must exercise PR API-head versus built-merge identity, wrong attempts/producer/time bounds, and historical successful producers inside failed runs. Source-policy fixtures assert exact archive membership; intermediate fixtures reject foreign run/platform/lock evidence. These definitions are not an execution result.
 
 ## 7. Wrong vs Correct
 
@@ -46,3 +58,6 @@ Correct: preserve production databases, verified runtime capsules and unique scr
 
 Wrong: claim that local `main` is ahead of GitHub using a stale CNB tracking ref.
 Correct: query each configured endpoint and compare actual object IDs.
+
+Wrong: report all discovered Linux ELF files as dependency-inspected when only three `ldd` targets ran.
+Correct: record the three actual paths and count; keep full closure inspection explicitly unrun.

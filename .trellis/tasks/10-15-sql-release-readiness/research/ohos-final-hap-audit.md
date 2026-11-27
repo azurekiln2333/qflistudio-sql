@@ -78,7 +78,7 @@ into the HAP.
 ```
 00303107 Configuration Error
 Invalid storeFile value ... must be included in
-'C:\Users\lichengyu\.ohos\config\default_ohos_atLNRYMqojeWBzAE5Xsd0aBTQux6Ptm1YtuqBYW5IQg=.p12'
+'<private-signing-directory>/application.p12'
 ```
 - `ohos/build-profile.json5` points at that `.p12/.p7b/.cer` — **none exist**.
 - `~/.ohos/config` currently holds only `Gu8zVby…` (jvmx), `udwsx4…`

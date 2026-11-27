@@ -110,7 +110,7 @@ Final ext4 (unstripped) sources:
 `SignHap` fails with `00303107 Configuration Error`:
 ```
 Invalid storeFile value ... must be included in
-'C:\Users\lichengyu\.ohos\config\default_ohos_atLNRYMqojeWBzAE5Xsd0aBTQux6Ptm1YtuqBYW5IQg=.p12'
+'<private-signing-directory>/application.p12'
 At file: D:\MyNewProjects\qfli_sql\ohos\build-profile.json5
 ```
 

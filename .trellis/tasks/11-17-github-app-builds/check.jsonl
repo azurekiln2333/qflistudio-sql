@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/native-ci.md","reason":"Check pinned inputs, artifact layout, upload-on-success and log-on-failure rules"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Check that every reported result has evidence and no failure is reported as a pass"}
+{"file":".trellis/spec/backend/mysql-android-runtime.md","reason":"Check the Android stager call and that the Gradle gate is not bypassed"}
+{"file":".trellis/spec/backend/mysql-ohos-runtime.md","reason":"Check OHOS staging and that the tracked build profile is unchanged"}
+{"file":".trellis/spec/backend/mysql-desktop-runtime.md","reason":"Check desktop bundle layout and the two CMake packaging fixes"}
+{"file":".trellis/tasks/11-17-github-app-builds/research/toolchain-and-sibling-patterns.md","reason":"Reference for the proven bootstrap contract when reviewing the helper"}

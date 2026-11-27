@@ -1,0 +1,69 @@
+# Execution Plan
+
+## Approved continuation, 2026-11-27
+
+The unified directive includes user approval of all migration plans at 09:35.
+This section supersedes stale approval, cleanup and publication instructions in
+the original numbered plan below. Preserve it as historical planning context.
+
+1. Complete frozen owner deliveries and independent static review. Review
+   publication safety separately from six-platform execution acceptance.
+2. Preserve raw captures and the original OHOS signing profile privately.
+   Commit curated progress and a portable unsigned profile; no history rewrite.
+3. Commit coherent reviewed source/Trellis batches on main without attribution
+   trailers. Keep every ref disposition and outstanding acceptance blocker.
+4. Submit only the full clean-main SHA to the orchestra push JSON gate. Never
+   invoke git push. Read the result before querying new cloud runs.
+5. Use GitHub Actions for every product test/build. Record actual job outcomes
+   and package/signing limits. Default all is blocked by upstream Oracle ARMv7;
+   do not bypass its 64-bit guard or silently remove the required target.
+6. Core baseline 476a30acee21dc486ee2849dd8064a7be665e4d5 may support a partial
+   source checkpoint. Final migration acceptance waits for the core owner's
+   immutable final SHA and updated contracts.
+7. After gate publication, refresh the target only through authorized Git
+   operations. Compare HEAD/tree/status/remotes and coordinate via Herdr.
+8. Inventory cleanup only. Keep WSL, production backups, original detached
+   worktrees and protected build/mysql-port data. Write truthful done or blocked
+   JSON; do not claim complete six-platform CI or a clean tree without evidence.
+
+Current owners: p2 publication-inventory.md, p3 native/CI.md and its delivery
+note, p6 unsigned OHOS profile and disposition note, p4 integration-review.md,
+p1 task/spec/status/commit/gate coordination. Frozen product deliveries are
+listed in app-helper-delivery.md and workflow-native-delivery.md.
+
+## Original plan (historical)
+
+1. Complete read-only inventory of source and target repositories, all remotes, all refs, dirty paths, ignore rules, Trellis artifacts, CI references, WSL distributions, and output sizes.
+2. Classify every dirty path. Preserve intentional code, docs, CI, tests, Trellis progress, and agent configuration. Exclude generated output, caches, local markers, and private data.
+3. Repair `.gitignore` and add the target-root no-local-build/no-local-test rules if static review finds gaps. Do not run a product build or test.
+4. Complete the CI contract review. Ensure helper scripts and tests referenced by `app-build.yml` are present, platform matrix entries are explicit, native artifacts are staged from GitHub artifacts, and all six platform packages upload with provenance.
+5. Wait for the core owner to publish the final `qflistudio-core` migration SHA. Update the pinned core reference only after that handoff.
+6. Configure `origin` to GitHub only. Fetch with pruning. Review and merge every discovered branch into `main`, preserving branch evidence in the task research.
+7. Stage only the approved file classes and create coherent commits. Do not use a destructive reset or amend another agent's work.
+8. Submit `main` through the orchestra push gate. Fetch again and verify GitHub `main` matches the handoff commit and tree.
+9. Refresh `E:\MyNewProjects\QFLIProjects\qflistudio-sql` from GitHub. Verify clone commit, tree, file hashes, remote, branch, and clean status against the source handoff.
+10. Inventory confirmed local build outputs and caches in the old workspace. Preserve them outside the source tree when reviewed; do not delete. Keep source-bound reports and Trellis records. Do not delete WSL distributions.
+11. Run static quality checks, the Chinese controlled-language lint on changed Chinese technical text, Git status checks, and workflow/configuration validation. Use GitHub Actions for product builds and tests.
+12. Record the final handoff commit, clone comparison, CI gaps/resolution, cleanup inventory, and remaining cross-owner blockers in the parent task and journal.
+
+## Validation Commands
+
+- `git status --short --branch`
+- `git remote -v`
+- `git branch -a -vv`
+- `git fetch --prune origin`
+- `git rev-parse HEAD origin/main`
+- `git diff --quiet HEAD origin/main`
+- `git ls-tree -r --name-only HEAD`
+- `git ls-files -s`
+- `python scripts/ste-lint-zh.py <changed Chinese files>`
+- Static YAML/path/reference checks for `.github/workflows/*.yml` and `tool/ci/*`
+- Fresh-clone tree and hash comparison under `E:\MyNewProjects\QFLIProjects\qflistudio-sql`
+
+## Stop Conditions
+
+- A dirty file has no owner or cannot be classified safely.
+- A remote branch contains unique commits whose merge intent is unknown.
+- Core migration SHA is not final: blocks final acceptance, not a qualified partial source checkpoint.
+- CI references a missing helper, missing test, unavailable secret, or unverified artifact input.
+- A cleanup action would remove evidence needed by another product owner.

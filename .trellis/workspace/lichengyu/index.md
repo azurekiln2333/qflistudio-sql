@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 8
-- **Last Active**: 2026-11-17
+- **Total Sessions**: 9
+- **Last Active**: 2026-11-27
 <!-- @@@/auto:current-status -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 9 | 2026-11-27 | GitHub migration preservation and cloud workflow review (in progress) | See task handoff/status | `chore/sql-github-migration-20261126` |
 | 8 | 2026-11-17 | GitHub native builds, GPL license and main merge | `191f918`, `9a86d8f`, `5a83aea`, `59f6324`, `08a3b41`, `07bb4b1` | `main` |
 | 7 | 2026-10-23 | SQL native offline policy and third workspace gate | `6999b0d` | `main` |
 | 6 | 2026-10-16 | SQL five-host Git publication | `42602e3` | `main` |

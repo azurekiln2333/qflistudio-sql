@@ -8,6 +8,36 @@ QFLISQLab 是用 Flutter 編寫的離線 SQL 整合開發環境。
 本倉庫是獨立語言應用家族中的 SQL 產品，所有成員共用 `qfli_studio_core` 套件。
 建置前請先讀 [並行檢出與相依性](#並行檢出與相依性)。
 
+## 代理執行規則
+
+所有代理與子代理都須遵守本節規則。
+建置與測試只准在 GitHub 託管執行器執行。
+相依套件安裝與還原只准在該執行器執行。
+SDK 安裝也只准在該執行器執行。
+代理不得在本機執行基準測試。
+代理不得在本機啟動模擬器。
+代理不得在本機編譯原生程式碼。
+代理不得在本機安裝、解析或還原相依套件。
+代理不得在本機安裝 SDK。
+代理不得下載建置產物、安裝套件、SDK 或建置快取。
+代理不得在本機下載工具鏈、相依套件或建置輸入。
+代理不得在本機執行會產生輸出的工具命令。
+這些工具包括 `Flutter`、`Dart`、`Gradle`、`CMake`、`Ninja`、`Xcode` 與 `Hvigor`。
+此限制也適用於套件管理器。
+
+代理可以在本機讀取與編輯原始碼。
+代理可以檢查 Git 中繼資料與文字。
+本機 lint 僅限輕量文字檢查。
+文字 lint 不代表建置或測試通過。
+請透過倉庫的 GitHub Actions 工作流程驗證產品。
+請透過 GitHub API 或記錄讀取結果。
+產物必須留在 GitHub。
+請在 Trellis 記錄不可變的原始碼版本。
+請記錄執行編號、作業結論與校驗碼。
+請記錄簽章限制。
+完整代理規則見 [AGENTS.md](AGENTS.md)。
+本文與連結中的本機命令不授權代理執行。
+
 ## 產品簡介
 
 產品標識為 `qfli_sql`，產品鍵為 `sqlab`，版本為 `1.0.0`。
@@ -144,84 +174,38 @@ MySQL 的許多 DDL 會隱式提交交易。腳本出錯時前面修改可能留
 
 ## 並行檢出與相依性
 
-`pubspec.yaml` 透過相對路徑相依於共用核心與內建編輯器。
-請把 `qfli_studio_core` 檢出為同級目錄。
-請在本倉庫解析相依性。
+`pubspec.yaml` 使用相對路徑相依於共用核心與內建編輯器。
+Dart 套件名稱為 `qfli_studio_core`。
+核心檢出目錄為 `../qflistudio-core`。
+`re_editor` 路徑為 `../qflistudio-core/vendor/re_editor`。
+GitHub Actions 會在託管執行器檢出兩個倉庫。
+GitHub Actions 會在該執行器解析相依套件。
+代理不得在本機解析相依套件。
 
-```text
-checkout-parent/
-  qfli_studio_core/
-  qfli_sql/
-```
-
-內建編輯器路徑為 `../qfli_studio_core/vendor/re_editor`。
-
-```bash
-flutter pub get
-```
-
-共用核心由其他負責人維護。它也會同時修改。
-需要帶 Dart `^3.11.5` 的 Flutter SDK。
-鴻蒙建置還需要 Flutter 鴻蒙分支、已安裝的 DevEco Studio 與簽章身分。
-不要從本倉庫修改 `../qfli_studio_core`。請記錄實際使用的核心版本。
+已測試的核心基線為
+`476a30acee21dc486ee2849dd8064a7be665e4d5`。
+最終遷移版本仍待確認。
+不得把此基線描述為最終版本。
+不得從本倉庫修改共用核心。
 
 ## 建置與執行
 
-請先在倉庫根目錄解析相依性。
-
-```bash
-flutter pub get
-flutter run -d <device-id>
-flutter build windows
-```
-
-桌面目標還有 `linux` 與 `macos`。
-鴻蒙稽核封裝使用倉庫內建腳本。
-腳本建置獨立的稽核套件。
-腳本隨後逐位元組還原原始設定。
-執行前請先讀 [`ohos-audit-packaging.md`](.trellis/spec/backend/ohos-audit-packaging.md)。
-
-```powershell
-& tool/ohos/build_audit_hap.ps1 -Target <entry>.dart -Architecture ohos-arm64
-& tool/ohos/sign_audit_hap.ps1 -DeviceUdid <actual-device-udid>
-```
-
-封裝成功不代表安裝成功。封裝成功也不代表可以執行。
-Oracle 資料需要獨立建置。請先建置固定的原生產物。請再建置應用。
-`native/CMakeLists.txt` 與 Hvigor 都要求受支援 ABI 的真實封裝。
-缺少原生產物時 arm64 建置失敗。
-不支援的架構改為建置 `native/src/qfli_mysql_unavailable.cpp`。該檔案回傳顯式無法使用結果。
+代理不得在本機下載建置輸入。
+代理不得在本機編譯應用。
+代理不得在本機執行應用。
+GitHub Actions 託管執行器負責安裝相依套件。
+GitHub Actions 託管執行器負責建置與封裝。
+請檢查 Actions 記錄與產物報告。
+工作流程說明見[移動平台雲端建置](native/CI.md)。
 
 ## 測試與靜態檢查
 
-```bash
-flutter analyze --no-pub lib test integration_test
-flutter test --no-pub
-```
-
-平台允許時測試使用真實引擎，否則測試注入 `MethodChannel`。
-`test/sqlite_ffi_test.dart` 驗證真實 SQLite 的持久化、交易、邊界與上限。
-`test/sql_code_analyzer_test.dart` 驗證真實 FFI 的 `validate` 路徑。
-`test/sql_terminal_commands_test.dart` 與 `test/sql_offline_policy_test.dart` 驗證終端與離線拒絕。
-`test/sql_curriculum_test.dart` 與 `test/sql_curriculum_native_coverage_test.dart` 驗證資源涵蓋。
-需要真實原生程式庫或裝置的測試會印出顯式略過。
-略過不算通過。請把無法使用略過與通過分開記錄。
-
-```powershell
-& native/tests/run-sql-validation-test.ps1
-& native/tests/check-ohos-sql-napi-syntax.ps1
-```
-
-第一個腳本對真實內建 SQLite 執行隔離驗證核心。
-第二個腳本為 arm64 與 x86_64 做編譯檢查。檢查選項為 `-Wall -Wextra -Werror`。
-缺少 DevEco SDK 時第二個腳本印出 `SKIP`。腳本回傳 0。語法檢查不是執行驗收。
-Oracle 宿主驗證與前置條件見 `native/tests/README.md`。
-整合測試需要已連線裝置。入口在 `integration_test/`。
-平台 ArkTS 離線策略檢查不需要裝置：
-
-```bash
-node tool/test_sql_offline_platform.cjs
-```
+代理不得在本機執行產品檢查或測試套件。
+GitHub Actions 託管執行器負責執行測試。
+請檢查測試記錄，並區分通過、失敗與略過。
+略過不代表通過。
+本機只允許輕量文字 lint。
+文字 lint 不代表產品測試通過。
 
 ## 原生引擎與文件
 
@@ -254,18 +238,18 @@ INTERNET 權限用於同機 TCP 共用。
 
 ## 課程與發佈資源
 
+課程驗證只准在 GitHub 託管執行器執行。
+發佈資源建立只准在該執行器執行。
+代理不得在本機執行課程檢查指令碼。
+代理不得在本機執行課程驗證指令碼。
+代理不得在本機執行資源建立指令碼。
+
 課程來源檔位於 `tool/sql_curriculum/lessons/track_*.py`。這些來源檔建立 `assets/content/` 下的 JSON。
-
-```bash
-python tool/sql_curriculum/coverage.py
-python tool/sql_curriculum/validate_content.py
-python tool/sql_curriculum/validate_assets.py
-```
-
 本檢出的內容計數：126 個教學、126 個範例（120 SQLite 與 6 MySQL）、246 條練習答案、372 個執行分母中的腳本。
 `tool/sql_curriculum/build_content.py` 重建發佈資源。
 該腳本沒有 `--help` 解析器。傳入 `--help` 仍會改寫資源。
-請先讀原始碼。請按需執行腳本。
+請先讀原始碼。
+請只在 GitHub 託管執行器執行該腳本。
 原生涵蓋測試拒絕來源與輸出不一致。它也拒絕未知引擎。引擎過濾不會縮小分母。
 
 ## 當前驗收狀態

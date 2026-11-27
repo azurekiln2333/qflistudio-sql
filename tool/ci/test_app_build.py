@@ -373,6 +373,9 @@ class AssetAndLinuxEvidenceTests(unittest.TestCase):
             (root / "pubspec.yaml").write_text("flutter:\n  assets:\n    - path: assets/product_icons/\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 app_build.declared_flutter_assets(root)
+            (root / "pubspec.yaml").write_text("flutter:\n  assets:\n    - ../outside/\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                app_build.declared_flutter_assets(root)
 
     def test_inspection_rejects_missing_duplicate_or_changed_product_icon(self):
         with tempfile.TemporaryDirectory() as temporary:

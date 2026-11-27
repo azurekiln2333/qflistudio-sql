@@ -31,6 +31,13 @@ note, p6 unsigned OHOS profile and disposition note, p4 integration-review.md,
 p1 task/spec/status/commit/gate coordination. Frozen product deliveries are
 listed in app-helper-delivery.md and workflow-native-delivery.md.
 
+Current post-publication repair ownership (2026-11-27): p2 owns only the
+asset-parser boundary fix, its regression fixture and cloud-contract-fix.md.
+P4 owns cloud-contract-review.md. P3 owns the frozen hosted-checkpoint.md.
+P1 owns spec/task/progress, commit, gate and target handoff. The published
+e848a5d checkpoint equals the target, but cloud-validation 45955013018 failed
+one Python fixture; the repair must receive hosted evidence at its own SHA.
+
 ## Original plan (historical)
 
 1. Complete read-only inventory of source and target repositories, all remotes, all refs, dirty paths, ignore rules, Trellis artifacts, CI references, WSL distributions, and output sizes.

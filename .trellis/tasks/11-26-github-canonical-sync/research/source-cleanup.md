@@ -12,7 +12,7 @@ To recover a misplaced entry, stop consumers of that path. Look up its verified 
 
 ## Retain until separately verified
 
-An additional 28 reviewed tracked raw-evidence files were moved, not deleted: 26 release-readiness logs, one device request TXT and one screenshot. Each destination SHA-256 equals its original. `tracked-capture-moves.jsonl` is private backup evidence. The source removal is an uncommitted proposed change; the corresponding dated conclusions and a preservation note remain in Trellis. Nothing was removed from published history.
+An additional 28 reviewed tracked raw-evidence files were moved, not deleted: 26 release-readiness logs, one device request TXT and one screenshot. Each destination SHA-256 equals its original. `tracked-capture-moves.jsonl` is private backup evidence. The current-source removal was published in checkpoint `e848a5da8e18253fa4b93ad6586cffd83a7311e9`; the corresponding dated conclusions and a preservation note remain in Trellis. Published history was not rewritten.
 
 The final content inventory added curriculum-flutter-tests.txt (raw test stdout) and emulator-5582.log.err (empty generated capture), both from the same research directory. Both moves were SHA-256 verified. The final tracked-capture preservation count is 30. The original OHOS profile and seven narrowly redacted signing/device narratives are separately preserved under `signing/`; see signing-source-disposition.md for the exact inventory. No private backup is part of the GitHub clone.
 

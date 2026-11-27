@@ -816,7 +816,10 @@ def declared_flutter_assets(root):
             value = match.group(1).split(" #", 1)[0].strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
                 value = value[1:-1]
-            relative_path(value)
+            try:
+                relative_path(value)
+            except ValueError as error:
+                raise RuntimeError("Unsupported Flutter asset path") from error
             if not re.fullmatch(r"[A-Za-z0-9_./-]+", value):
                 raise RuntimeError("Unsupported Flutter asset path")
             declarations.append(value)

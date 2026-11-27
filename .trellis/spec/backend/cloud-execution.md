@@ -26,6 +26,8 @@ Native source evidence uses an exact 57-file allowlist, not a full repository ar
 
 Durable Trellis specs, scripts, skills, tasks and journals must survive cloning. Ignore local identity, session pointers, caches, logs containing private data, SDKs and generated binaries. A clean Git status alone does not prove completeness when durable roots are ignored.
 
+`declared_flutter_assets(root)` exposes malformed or unsafe asset declarations as `RuntimeError`. Keep `relative_path(name)` unchanged: archive/checksum callers depend on its `ValueError` rejection. Translate only at the asset-parser boundary, preserving the cause. Mapping-style declarations and parent traversal must remain rejected.
+
 ## 4. Validation and Error Matrix
 
 | Condition | Required result |
@@ -36,6 +38,7 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | Failed/missing native producer or expired artifact | Fail required target |
 | Current PR API head differs from authenticated merge checkout | Keep both identities; validate their event relationship |
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
+| Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
 | Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard; fail required target and record blocked acceptance |
 | Historical signing values or device captures | Preserve privately; sanitize current source without rewriting history |
 | Dirty detached worktree whose HEAD is already merged | Preserve uncommitted deltas before cleanup |
@@ -50,6 +53,8 @@ Bad: describe missing tests, unsigned iOS archives, or a pending core migration 
 ## 6. Tests Required
 
 Run resolver fixtures, Python syntax, shell syntax, workflow lint, Flutter analysis/tests and platform package checks only in GitHub Actions. Resolver fixtures assert local/self-hosted refusal, missing anchors, size mismatch, expired artifacts, source mismatch and successful jobs inside failed runs. Helper/resolver fixtures must exercise PR API-head versus built-merge identity, wrong attempts/producer/time bounds, and historical successful producers inside failed runs. Source-policy fixtures assert exact archive membership; intermediate fixtures reject foreign run/platform/lock evidence. These definitions are not an execution result.
+
+Asset fixtures must reject both `- path: assets/product_icons/` and `- ../outside/` through the parser's RuntimeError contract. Cloud run `45955013018` exposed the former escaping as ValueError; do not weaken path safety to make the fixture pass.
 
 ## 7. Wrong vs Correct
 

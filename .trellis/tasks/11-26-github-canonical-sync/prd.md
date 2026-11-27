@@ -40,6 +40,14 @@ Make GitHub the canonical source for the SQL product repository, preserve all in
 
 ## Acceptance Criteria
 
+The 2026-11-27 SQL-specific and core-last orchestra decisions govern migration
+acceptance. Core `476a30acee21dc486ee2849dd8064a7be665e4d5` is the approved
+migration pin. A final core update, upstream Oracle ARMv7 support, signing,
+installation/device acceptance and full Linux dependency closure are explicit
+follow-ups. Complete hosted contracts, analysis and widget tests still must
+pass; migration completion must not be described as six-platform release
+acceptance. Preserve every platform's actual outcome and missing evidence.
+
 - [ ] Source `main` contains every intentional local commit and approved working-tree change.
 - [ ] GitHub `main` resolves to the source handoff commit, and `git fetch --prune` shows no unreviewed branch divergence.
 - [ ] The clone has only the GitHub remote and a clean working tree.

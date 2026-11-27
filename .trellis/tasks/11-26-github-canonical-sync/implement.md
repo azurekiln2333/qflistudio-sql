@@ -1,5 +1,28 @@
 # Execution Plan
 
+## Current migration acceptance (2026-11-27 17:15 ruling)
+
+Follow `D:/MyNewProjects/_orchestra/decisions/core-last.md` and
+`D:/MyNewProjects/_orchestra/decisions/qflistudio-sql.md`. This section
+supersedes earlier final-core and ARMv7 acceptance conditions below.
+
+1. Keep core pinned to `476a30acee21dc486ee2849dd8064a7be665e4d5`.
+   Record the later `CORE_REF` bump as a follow-up; do not wait for core.
+2. Repair the ten hosted widget failures from `45969357997` using the
+   disjoint ownership in `research/widget-repair-plan.md`. Require the complete
+   suite on GitHub at the reviewed repair SHA; no local product execution.
+3. Publish every repair through the clean-main push gate, then compare the
+   target HEAD/tree/clean state and obtain its Herdr acknowledgement.
+4. Record latest platform job/artifact/signing evidence. Upstream ARMv7 and
+   downstream packaging omissions caused solely by that guard are follow-ups.
+   Independent CI failures still require diagnosis and repair.
+5. Preserve the upstream guard and product target declarations. Keep ARMv7,
+   final core bump, signing, installability, device acceptance, full Linux
+   dependency closure and missing platform intermediates in a planning-only
+   follow-up task. Do not claim completed product acceptance.
+6. Write `done.json` for migration acceptance only after hosted tests, gate,
+   clean target parity and handover acknowledgement. Include every follow-up.
+
 ## Approved continuation, 2026-11-27
 
 The unified directive includes user approval of all migration plans at 09:35.

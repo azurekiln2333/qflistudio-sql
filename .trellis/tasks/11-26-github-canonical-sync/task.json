@@ -15,12 +15,12 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": "2bec36ea0c577ca02c6ce24acb99cd24b4815935",
+  "commit": "d6362da46f551ccbda188564d42784f2b9203a51",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "All migration plans approved by unified directive 2026-11-27 09:35. Gate published 2bec36e; source/target HEAD/tree equality and clean GitHub-only target verified. Cloud 45958672684 contracts/actionlint and Flutter analysis passed, but suite compilation resolved hosted xterm4.0.0. Core owner confirmed missing consumer vendor override; p2 owns pubspec/lock and existing resolved-root guard, p4 reviews. New repair requires gate/hosted retry/target refresh. Six-platform acceptance remains blocked by required Oracle ARMv7, final core SHA, non-Android intermediates and signing/installability. Task remains in_progress.",
+  "notes": "User SQL ruling 2026-11-27 17:15 supersedes final-core/ARMv7 migration blockers. Pin core476a30a. Source and target d6362da clean/equal. Hosted contracts/analysis pass; ten SQL widget failures require repair and full hosted suite. P2 sharing, P6 integration, P3 corrected log evidence, P4 static review, P1 gate/CI/handoff. Followups in planning-only 11-27-post-migration-platform-followups. No local product execution.",
   "meta": {}
 }

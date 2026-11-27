@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:qfli_sql/main.dart';
 import 'package:qfli_sql/sql_code_analyzer.dart';
 import 'package:qfli_sql/sql_content_repository.dart';
+import 'package:qfli_sql/sqlite_ffi.dart';
 import 'package:qfli_studio_core/content/local_content_adapter.dart';
 import 'package:qfli_studio_core/editor/editor_page.dart';
 import 'package:qfli_studio_core/editor/editor_problems_bar.dart';
@@ -78,6 +79,10 @@ void main() {
         final sqlChip = find.byKey(const ValueKey('content-language-sql'));
         expect(sqlChip, findsOneWidget);
         expect(find.byKey(const ValueKey('content-language-c')), findsNothing);
+        // The language row scrolls horizontally at this width and text scale.
+        await tester.ensureVisible(sqlChip);
+        await tester.pumpAndSettle();
+        expect(sqlChip.hitTestable(), findsOneWidget);
         await tester.tap(sqlChip);
         await tester.pumpAndSettle();
         expect(tester.widget<ChoiceChip>(sqlChip).selected, isTrue);
@@ -166,6 +171,12 @@ void main() {
     'SQL profile and catalog import preserve SQL source and existing entry',
     () async {
       expect(sqlProfile.codeAnalyzer, isA<SqlCodeAnalyzer>());
+      final shippedAnalyzer = sqlProfile.codeAnalyzer! as SqlCodeAnalyzer;
+      expect(shippedAnalyzer.engine, isA<SqlitePrepareSyntaxEngine>());
+      expect(
+        (shippedAnalyzer.engine as SqlitePrepareSyntaxEngine).libraryPath,
+        isNull,
+      );
       expect(sqlProfile.offlineOnly, isTrue);
       expect(sqlProfile.supportedFileExtensions, ['.sql']);
       final examples = await LocalContentAdapter.loadExamples(
@@ -212,15 +223,58 @@ void main() {
     },
   );
 
+  test('host SQLite refuses the required QFLI execution extension', () async {
+    await expectLater(
+      SqliteFfi.invoke('execute', {
+        'source': 'SELECT 1;',
+        'databasePath': ':memory:',
+      }, libraryPath: _widgetSqliteLibrary()),
+      throwsA(
+        isA<ArgumentError>().having(
+          (error) => error.toString(),
+          'missing execution symbol',
+          contains('qfli_sql_execute'),
+        ),
+      ),
+    );
+  });
+
   testWidgets(
     'SQL EditorPage connects real unsaved syntax, waves, Problems and owner roots',
     (tester) async {
+      final profileBeforeFixture = StudioProfile.current;
+      addTearDown(() => StudioProfile.current = profileBeforeFixture);
+      expect(identical(profileBeforeFixture, sqlProfile), isTrue);
+      // This source-only widget runner does not stage the packaged C library.
+      // Use a real, explicitly selected host library only in this fixture.
+      final engine = SqlitePrepareSyntaxEngine(
+        libraryPath: _widgetSqliteLibrary(),
+      );
+      const saved = "SELECT 'saved';\r\nSELECT 1;";
+      const dirty = "SELECT '😀';\r\nSELECT 1, FROM;";
+      final clean = await tester.runAsync(() => engine.validate(saved));
+      expect(clean, isNotNull);
+      expect(clean!.ran, isTrue, reason: clean.unavailableReason);
+      expect(clean.version, isNotEmpty);
+      expect(clean.statements, 2);
+      expect(clean.checked, 2);
+      expect(clean.schemaGaps, 0);
+      expect(clean.issues, isEmpty);
+      expect(clean.skipped, isEmpty);
+      expect(clean.truncated, isFalse);
+      final invalid = await tester.runAsync(() => engine.validate(dirty));
+      expect(invalid, isNotNull);
+      expect(invalid!.ran, isTrue, reason: invalid.unavailableReason);
+      expect(invalid.version, clean.version);
+      expect(invalid.checked, 2);
+      expect(invalid.issues.single.startOffset, dirty.indexOf('FROM'));
+      final fixtureAnalyzer = SqlCodeAnalyzer(engine: engine);
+      StudioProfile.current = _widgetSqlProfile(fixtureAnalyzer);
       final directory = Directory.systemTemp.createTempSync(
         'qfli_sql_core_editor_',
       );
       final root = Directory(p.join(directory.path, 'first'))..createSync();
       final second = Directory(p.join(directory.path, 'second'))..createSync();
-      const saved = "SELECT 'saved';\r\nSELECT 1;";
       final source = File(p.join(root.path, 'main.sql'))
         ..writeAsStringSync(saved);
       final other = File(p.join(second.path, 'other.sql'))
@@ -265,7 +319,11 @@ void main() {
         find.byType(EditorProblemsBar),
       );
       final analysis = bar.analysis;
-      expect(identical(analysis.analyzer, sqlProfile.codeAnalyzer), isTrue);
+      expect(
+        identical(analysis.analyzer, StudioProfile.current!.codeAnalyzer),
+        isTrue,
+      );
+      expect(identical(analysis.analyzer, fixtureAnalyzer), isTrue);
       await _until(tester, () => analysis.checked && !analysis.pending);
       expect(analysis.unavailableReason, isNull);
       expect(analysis.problems, isEmpty);
@@ -278,7 +336,6 @@ void main() {
         ..registerLanguages(
           theme.languages.map((name, mode) => MapEntry(name, mode.mode)),
         );
-      const dirty = "SELECT '😀';\r\nSELECT 1, FROM;";
       final tokens = _Tokens();
       highlighter
           .highlight(code: dirty, language: theme.language!)
@@ -390,6 +447,46 @@ void main() {
     },
   );
 }
+
+// A missing host library or required SQLite symbol is a fixture failure, not a
+// skip or a production fallback. CI currently runs this suite on hosted Linux.
+String _widgetSqliteLibrary() => switch (Platform.operatingSystem) {
+  'linux' => 'libsqlite3.so.0',
+  'macos' => '/usr/lib/libsqlite3.dylib',
+  'windows' => 'sqlite3.dll',
+  _ => throw UnsupportedError('No host SQLite widget fixture for this platform'),
+};
+
+StudioProfile _widgetSqlProfile(SqlCodeAnalyzer analyzer) => StudioProfile(
+  id: sqlProfile.id,
+  appTitle: sqlProfile.appTitle,
+  templates: sqlProfile.templates,
+  runner: sqlProfile.runner,
+  interopRunner: sqlProfile.interopRunner,
+  backgroundInteropRunner: sqlProfile.backgroundInteropRunner,
+  codeAnalyzer: analyzer,
+  debugger: sqlProfile.debugger,
+  webPreviewFactory: sqlProfile.webPreviewFactory,
+  toolsPageBuilder: sqlProfile.toolsPageBuilder,
+  toolsTabBuilder: sqlProfile.toolsTabBuilder,
+  documentToolBuilder: sqlProfile.documentToolBuilder,
+  inlineDocumentEditorFactory: sqlProfile.inlineDocumentEditorFactory,
+  terminalCommandDelegate: sqlProfile.terminalCommandDelegate,
+  contentRepositoryFactory: sqlProfile.contentRepositoryFactory,
+  editorFileTools: sqlProfile.editorFileTools,
+  entryFileNames: sqlProfile.entryFileNames,
+  isOffline: sqlProfile.isOffline,
+  offlineOnly: sqlProfile.offlineOnly,
+  productKey: sqlProfile.productKey,
+  showHomeTabs: sqlProfile.showHomeTabs,
+  supportsSavedWorkspaces: sqlProfile.supportsSavedWorkspaces,
+  runtimeKind: sqlProfile.runtimeKind,
+  runtimeStatus: sqlProfile.runtimeStatus,
+  supportedFileExtensions: sqlProfile.supportedFileExtensions,
+  clientVersion: sqlProfile.clientVersion,
+  allowCustomAiEndpoint: sqlProfile.allowCustomAiEndpoint,
+  deviceSyncEnabled: sqlProfile.deviceSyncEnabled,
+);
 
 MaterialApp _app(Widget home, {double scale = 1}) => MaterialApp(
   locale: const Locale('en'),

@@ -20,7 +20,7 @@ Native artifact records bind artifact ID, SHA-256, source SHA, producer job, run
 
 For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
 
-Every app row downloads the same `app-input-resolution` candidate to runner temporary storage and verifies its SHA-256 before helper execution. The core checkout sibling is `qflistudio-core`; the Dart package remains `qfli_studio_core`. The tested baseline is qualified with `migrationFinal=false` until final core handoff. Update the lock, workflow assertions and intermediate contract together when that handoff arrives.
+Every app row downloads the same `app-input-resolution` candidate to runner temporary storage and verifies its SHA-256 before helper execution. The core checkout sibling is `qflistudio-core`; the Dart package remains `qfli_studio_core`. The migration pin is `476a30acee21dc486ee2849dd8064a7be665e4d5`, qualified with `migrationFinal=false`. The user-directed core-last ruling permits migration completion on this pin. Update the lock, workflow assertions and intermediate contract together in the follow-up CORE_REF bump after final core publication.
 
 The application must declare both dependency overrides: `re_editor` at `../qflistudio-core/vendor/re_editor` and `xterm` at `../qflistudio-core/vendor/xterm`. Dependency-package overrides are not inherited by the consuming application. Check all three resolved package roots (core, editor and terminal) against the pinned sibling before packaging. Hosted xterm 4.0.0 lacks the required UnicodeV11 and OHOS behavior; do not patch core casts or platform cases to accommodate that wrong dependency.
 
@@ -42,7 +42,7 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
 | Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
 | Consumer resolves hosted xterm instead of the core vendor | Reject package binding; repair consumer override and lock, preserve core/SDK pins |
-| Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard; fail required target and record blocked acceptance |
+| Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard and failed target evidence; record the port/product decision and downstream package omissions as migration follow-ups |
 | Historical signing values or device captures | Preserve privately; sanitize current source without rewriting history |
 | Dirty detached worktree whose HEAD is already merged | Preserve uncommitted deltas before cleanup |
 | Database backup inside ignored build directory | Exclude from Git and preserve for owner review |
@@ -51,7 +51,7 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 
 Good: source and durable Trellis records are committed; a clean target clone has the same commit and tree; GitHub jobs provide explicit results.
 Base: helper contracts pass in GitHub but platform builds or signing remain pending. Record that limited scope.
-Bad: describe missing tests, unsigned iOS archives, or a pending core migration as complete acceptance.
+Bad: describe missing tests, unsigned iOS archives, or a pending core update as complete product acceptance. Migration acceptance requires the complete hosted SQL suite and clean GitHub/source/target parity, with platform and release limitations listed as follow-ups under the 2026-11-27 SQL ruling.
 
 ## 6. Tests Required
 

@@ -1,3 +1,5 @@
 {"file": ".trellis/spec/backend/index.md", "reason": "Backend and CI quality rules for final audit."}
 {"file": ".trellis/tasks/11-26-github-canonical-sync/research/initial-audit.md", "reason": "Read-only audit evidence and unresolved CI/remote risks."}
 {"file": ".trellis/spec/backend/native-ci.md", "reason": "Native CI artifact and provenance checks."}
+{"file": ".trellis/spec/backend/sql-diagnostics.md", "reason": "Review real-backend fixture and production library isolation without relaxed assertions."}
+{"file": ".trellis/tasks/11-26-github-canonical-sync/research/widget-repair-plan.md", "reason": "Latest migration scope rulings and bounded repair/review responsibilities."}

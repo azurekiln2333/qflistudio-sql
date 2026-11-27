@@ -31,6 +31,13 @@ Main pushes and pull requests run cloud validation. Manual dispatch retains targ
 
 ## Target Handoff
 
+The core-last and SQL-specific orchestra decisions of 2026-11-27 permit
+migration completion on pinned core `476a30a`. A later final-core bump is
+follow-up work. The upstream Oracle ARMv7 guard remains intact, with dependent
+packaging gaps recorded truthfully. Signing/install/device and full Linux
+closure acceptance are follow-ups. These decisions supersede earlier waiting
+conditions without changing product scope or inventing platform success.
+
 The target root receives a rule file that prohibits local builds and tests, directs agents to GitHub Actions, and identifies `qflistudio-sql` and `qflistudio-core` as sibling checkout names. The SQL clone is refreshed from GitHub after the source handoff commit is pushed. Verification compares `HEAD`, `git ls-tree -r`, tracked file hashes, branch, remotes, and status.
 
 ## Cleanup Safety

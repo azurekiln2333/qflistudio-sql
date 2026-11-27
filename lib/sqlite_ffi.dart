@@ -108,9 +108,12 @@ class SqliteFfi {
       final sql = source.toNativeUtf8(allocator: arena);
       final path = databasePath.toNativeUtf8(allocator: arena);
       if (method == 'execute') {
+        // Resolve both required extension symbols before executing native work.
+        final execute = bindings.execute;
+        final freeResult = bindings.freeResult;
         final result = arena<_ScriptResult>();
         try {
-          if (bindings.execute(sql, path, 1024 * 1024, result) == 0) {
+          if (execute(sql, path, 1024 * 1024, result) == 0) {
             throw StateError('SQLite script invocation failed.');
           }
           return <String, Object?>{
@@ -121,7 +124,7 @@ class SqliteFfi {
             'truncated': result.ref.truncated != 0,
           };
         } finally {
-          bindings.freeResult(result);
+          freeResult(result);
         }
       }
       if (method == 'executeScript') return bindings.script(arena, path, sql);
@@ -165,26 +168,7 @@ DynamicLibrary _openLibrary(String? explicitPath) {
 
 class _Bindings {
   _Bindings(DynamicLibrary library)
-    : execute = library
-          .lookupFunction<
-            Int32 Function(
-              Pointer<Utf8>,
-              Pointer<Utf8>,
-              Size,
-              Pointer<_ScriptResult>,
-            ),
-            int Function(
-              Pointer<Utf8>,
-              Pointer<Utf8>,
-              int,
-              Pointer<_ScriptResult>,
-            )
-          >('qfli_sql_execute'),
-      freeResult = library
-          .lookupFunction<
-            Void Function(Pointer<_ScriptResult>),
-            void Function(Pointer<_ScriptResult>)
-          >('qfli_sql_result_free'),
+    : _library = library,
       open = library
           .lookupFunction<
             Int32 Function(
@@ -314,9 +298,35 @@ class _Bindings {
       // example a process-image SQLite) simply report no precise offset.
       errorOffset = _optionalIntQuery(library, 'sqlite3_error_offset');
 
-  final int Function(Pointer<Utf8>, Pointer<Utf8>, int, Pointer<_ScriptResult>)
-  execute;
-  final void Function(Pointer<_ScriptResult>) freeResult;
+  final DynamicLibrary _library;
+  // Prepare-only validation needs SQLite symbols, not the execution extension.
+  // These remain required (and throw on lookup failure) for execute calls.
+  late final int Function(
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    int,
+    Pointer<_ScriptResult>,
+  )
+  execute = _library
+      .lookupFunction<
+        Int32 Function(
+          Pointer<Utf8>,
+          Pointer<Utf8>,
+          Size,
+          Pointer<_ScriptResult>,
+        ),
+        int Function(
+          Pointer<Utf8>,
+          Pointer<Utf8>,
+          int,
+          Pointer<_ScriptResult>,
+        )
+      >('qfli_sql_execute');
+  late final void Function(Pointer<_ScriptResult>) freeResult = _library
+      .lookupFunction<
+        Void Function(Pointer<_ScriptResult>),
+        void Function(Pointer<_ScriptResult>)
+      >('qfli_sql_result_free');
   final int Function(Pointer<Utf8>, Pointer<Pointer<Void>>, int, Pointer<Utf8>)
   open;
   final int Function(Pointer<Void>) close,

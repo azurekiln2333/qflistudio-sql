@@ -25,13 +25,11 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late MySqlSharingController controller;
   late List<String> methods;
+  var controllerCreated = false;
 
   setUp(() {
     methods = [];
-    controller = MySqlSharingController(
-      channel: channel,
-      supportedPlatform: true,
-    );
+    controllerCreated = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
       methods.add(call.method);
       return reply(running: call.method != 'stopSharing');
@@ -39,10 +37,25 @@ void main() {
   });
 
   tearDown(() {
-    controller.dispose();
+    if (controllerCreated) controller.dispose();
     messenger.setMockMethodCallHandler(channel, null);
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
   });
+
+  // Construct the controller inside the running testWidgets zone.
+  // MySqlSharingController captures Zone.current when it builds its request
+  // tail (`_tail = Future<void>.value()`). A controller built in setUp
+  // captures the outer zone, so the tail microtask is queued outside the
+  // fake async zone and the queued request never runs while the pump loop
+  // settles. The card then keeps its progress indicator alive forever.
+  MySqlSharingController startController({bool supportedPlatform = true}) {
+    controller = MySqlSharingController(
+      channel: channel,
+      supportedPlatform: supportedPlatform,
+    );
+    controllerCreated = true;
+    return controller;
+  }
 
   Widget host({double textScale = 1}) => MaterialApp(
     home: Scaffold(
@@ -58,6 +71,7 @@ void main() {
   testWidgets('masks password and copies only after an explicit tap', (
     tester,
   ) async {
+    startController();
     final clipboard = <String>[];
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
@@ -92,6 +106,7 @@ void main() {
   testWidgets('stop removes credentials and start uses the native reply', (
     tester,
   ) async {
+    startController();
     await tester.pumpWidget(host());
     await tester.pumpAndSettle();
     await tester.tap(find.text('停止服务'));
@@ -109,6 +124,7 @@ void main() {
   testWidgets('pending status disables actions without inventing credentials', (
     tester,
   ) async {
+    startController();
     final pending = Completer<Object?>();
     messenger.setMockMethodCallHandler(channel, (_) => pending.future);
     await tester.pumpWidget(host());
@@ -127,11 +143,7 @@ void main() {
   testWidgets('injected unsupported controller never calls native', (
     tester,
   ) async {
-    controller.dispose();
-    controller = MySqlSharingController(
-      channel: channel,
-      supportedPlatform: false,
-    );
+    startController(supportedPlatform: false);
     await tester.pumpWidget(host());
     await tester.pumpAndSettle();
     expect(find.text('当前设备不支持 MySQL 共享服务。'), findsOneWidget);
@@ -143,6 +155,7 @@ void main() {
   });
 
   testWidgets('narrow layout supports double text scale', (tester) async {
+    startController();
     tester.view.physicalSize = const Size(320, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -157,6 +170,7 @@ void main() {
   testWidgets('uncertain stop retains retry without exposing native errors', (
     tester,
   ) async {
+    startController();
     messenger.setMockMethodCallHandler(channel, (call) async => {
       ...reply(),
       'error': 'termination uncertain: widget-native-secret',
@@ -175,6 +189,7 @@ void main() {
   testWidgets('known port failure names the target without claiming it is live', (
     tester,
   ) async {
+    startController();
     messenger.setMockMethodCallHandler(channel, (_) async => {
       ...reply(),
       'error': 'Loopback port 127.0.0.1:3306 is occupied or unavailable.',
@@ -213,6 +228,7 @@ void main() {
   testWidgets('pending reply after unmount never updates disposed widget', (
     tester,
   ) async {
+    startController();
     final pending = Completer<Object?>();
     messenger.setMockMethodCallHandler(channel, (_) => pending.future);
     await tester.pumpWidget(host());
@@ -226,6 +242,7 @@ void main() {
   testWidgets('unmount preserves the injected controller ownership', (
     tester,
   ) async {
+    startController();
     await tester.pumpWidget(host());
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());

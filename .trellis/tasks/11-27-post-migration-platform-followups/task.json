@@ -1,0 +1,18 @@
+{
+  "id": "post-migration-platform-followups",
+  "name": "post-migration-platform-followups",
+  "title": "Plan SQL platform and core follow-ups after migration",
+  "description": "Track upstream ARMv7, final core pin, intermediate and release acceptance gaps without changing product scope.",
+  "status": "planning",
+  "priority": "P2",
+  "creator": "lichengyu",
+  "assignee": "lichengyu",
+  "createdAt": "2026-11-27",
+  "completedAt": null,
+  "branch": null,
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "Planning only, authorized by orchestra SQL decision 2026-11-27 17:15. No product implementation or global task-pointer change. Migration acceptance is separate.",
+  "meta": {}
+}

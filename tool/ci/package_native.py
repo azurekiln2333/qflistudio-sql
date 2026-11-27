@@ -19,15 +19,23 @@ def digest(path):
 
 def check_android_sqlite(path, abi):
     data = path.read_bytes()
-    expected_machine = {"arm64-v8a": 183, "x86_64": 62}[abi]
-    if data[:6] != b"\x7fELF\x02\x01" or len(data) < 64:
-        raise ValueError("SQLite must be a little-endian ELF64 library")
+    expected_class, expected_machine = {
+        "armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62),
+    }[abi]
+    if len(data) < (52 if expected_class == 1 else 64) or data[:6] != bytes((0x7F, ord("E"), ord("L"), ord("F"), expected_class, 1)):
+        raise ValueError("SQLite must be a matching little-endian Android ELF library")
     kind, machine = struct.unpack_from("<HH", data, 16)
     if kind != 3 or machine != expected_machine:
         raise ValueError("SQLite ELF type or architecture does not match the target")
-    offset = struct.unpack_from("<Q", data, 32)[0]
-    size, count = struct.unpack_from("<HH", data, 54)
-    if size < 56 or offset + size * count > len(data):
+    if expected_class == 2:
+        offset = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        alignment_offset = 48
+    else:
+        offset = struct.unpack_from("<I", data, 28)[0]
+        size, count = struct.unpack_from("<HH", data, 42)
+        alignment_offset = 28
+    if size < (56 if expected_class == 2 else 32) or offset + size * count > len(data):
         raise ValueError("Invalid ELF program table")
     loads = 0
     for index in range(count):
@@ -35,8 +43,12 @@ def check_android_sqlite(path, abi):
         if struct.unpack_from("<I", data, entry)[0] != 1:
             continue
         loads += 1
-        file_offset, address = struct.unpack_from("<QQ", data, entry + 8)
-        alignment = struct.unpack_from("<Q", data, entry + 48)[0]
+        if expected_class == 2:
+            file_offset, address = struct.unpack_from("<QQ", data, entry + 8)
+            alignment = struct.unpack_from("<Q", data, entry + alignment_offset)[0]
+        else:
+            file_offset, address = struct.unpack_from("<II", data, entry + 4)
+            alignment = struct.unpack_from("<I", data, entry + alignment_offset)[0]
         if alignment < 16384 or file_offset % 16384 != address % 16384:
             raise ValueError("SQLite lacks 16 KiB LOAD compatibility")
     if not loads:

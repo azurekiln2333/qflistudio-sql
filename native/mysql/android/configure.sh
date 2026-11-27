@@ -30,6 +30,7 @@ PREBUILT="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
 case "$ABI" in
   x86_64) TRIPLE=x86_64-linux-android;;
   arm64-v8a) TRIPLE=aarch64-linux-android;;
+  armeabi-v7a) TRIPLE=arm-linux-androideabi;;
   *) printf 'Unsupported Oracle ABI\n' >&2; exit 1;;
 esac
 cmake --fresh -S "$SOURCE" -B "$WORK/android-build-$ABI" \

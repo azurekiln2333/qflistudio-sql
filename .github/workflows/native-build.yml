@@ -1,8 +1,19 @@
 name: Mobile native builds
 
 on:
+  # Main and PR builds enter through app-build.yml to avoid duplicate producers.
   push:
-    branches: [ci/native-build-20261117]
+    branches: ['ci/native-build-**']
+  workflow_call:
+    inputs:
+      target:
+        description: all, android, ohos, ios or none (called by the application pipeline)
+        type: string
+        default: all
+    outputs:
+      run_id:
+        description: Completed native workflow run ID for metadata-only input resolution
+        value: ${{ jobs.resolve-native.outputs.run_id }}
   workflow_dispatch:
     inputs:
       target:
@@ -35,6 +46,7 @@ jobs:
     name: Corresponding native source inputs
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    if: inputs.target != 'none'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,27 +58,34 @@ jobs:
           curl --fail --location --retry 3 "$OPENSSL_URL" -o openssl-3.5.3.tar.gz
           echo "$MYSQL_SHA256  mysql-8.4.6.tar.gz" | sha256sum --check
           echo "$OPENSSL_SHA256  openssl-3.5.3.tar.gz" | sha256sum --check
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz --output="$PWD/qfli-sql-source.tar.gz" HEAD
+          python3 "$GITHUB_WORKSPACE/tool/ci/package_native_sources.py" \
+            --output "$PWD/qfli-sql-source.tar.gz"
           printf 'commit=%s\nmysql=%s\nopenssl=%s\n' "$GITHUB_SHA" "$MYSQL_URL" "$OPENSSL_URL" > PROVENANCE.txt
-          sha256sum ./*.tar.gz > SHA256SUMS
+          sha256sum ./*.tar.gz source-members.json PROVENANCE.txt > SHA256SUMS
       - name: Upload corresponding sources
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-source-inputs
-          path: ${{ runner.temp }}/native-source-inputs
+          path: |
+            ${{ runner.temp }}/native-source-inputs/mysql-8.4.6.tar.gz
+            ${{ runner.temp }}/native-source-inputs/openssl-3.5.3.tar.gz
+            ${{ runner.temp }}/native-source-inputs/qfli-sql-source.tar.gz
+            ${{ runner.temp }}/native-source-inputs/source-members.json
+            ${{ runner.temp }}/native-source-inputs/PROVENANCE.txt
+            ${{ runner.temp }}/native-source-inputs/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   android:
     name: Android native (${{ matrix.abi }})
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android' }}
+    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, x86_64]
+        abi: [armeabi-v7a, arm64-v8a, x86_64]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,7 +96,7 @@ jobs:
           sudo apt-get install -y clang-18 llvm-18 lld-18 cmake ninja-build make perl bison \
             pkg-config libssl-dev libicu-dev libtirpc-dev rpcsvc-proto unzip p7zip-full
       - name: Setup Android SDK and NDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
       - name: Install NDK 27.0.12077973
@@ -103,10 +122,12 @@ jobs:
           QFLI_HOST_CLANG: clang-18
           QFLI_HOST_CLANGXX: clang++-18
         run: |
+          set -euo pipefail
           export QFLI_ANDROID_NDK="$ANDROID_HOME/ndk/27.0.12077973"
           bash tool/ci/build_android_native.sh 2>&1 | tee "$RUNNER_TEMP/native-logs/build.log"
       - name: Audit and package
         run: |
+          set -euo pipefail
           package="$RUNNER_TEMP/mysql-android-${{ matrix.abi }}/package"
           bash tool/ci/audit_android_native.sh "$package" '${{ matrix.abi }}' 2>&1 | tee "$RUNNER_TEMP/native-logs/audit.log"
           cp LICENSE "$package/LICENSE"
@@ -138,7 +159,7 @@ jobs:
 
   ohos:
     name: OHOS native (arm64)
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ohos' }}
+    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'ohos'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -203,6 +224,7 @@ jobs:
           QFLI_HOST_CLANG: /usr/bin/clang-18
           QFLI_HOST_CLANGXX: /usr/bin/clang++-18
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/native-logs"
           bash native/mysql/build-openssl-ohos.sh 2>&1 | tee "$RUNNER_TEMP/native-logs/openssl.log"
           bash native/mysql/build-mysql-ohos.sh 2>&1 | tee "$RUNNER_TEMP/native-logs/mysql.log"
@@ -229,6 +251,7 @@ jobs:
           } > "$QFLI_MYSQL_PORT_ROOT/package/CI_PROVENANCE.txt"
       - name: Audit and package
         run: |
+          set -euo pipefail
           package="$RUNNER_TEMP/mysql-ohos-arm64/package"
           bash tool/ci/audit_ohos_native.sh "$package" 2>&1 | tee "$RUNNER_TEMP/native-logs/audit.log"
           cp LICENSE "$package/LICENSE"
@@ -258,9 +281,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  resolve-native:
+    name: Native provenance handoff
+    if: ${{ always() && inputs.target != 'none' }}
+    needs: [source-inputs, android, ohos, ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_id: ${{ steps.provenance.outputs.run_id }}
+    steps:
+      - name: Require every selected native producer job
+        id: provenance
+        env:
+          TARGET: ${{ inputs.target }}
+          SOURCE_RESULT: ${{ needs.source-inputs.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          OHOS_RESULT: ${{ needs.ohos.result }}
+          IOS_RESULT: ${{ needs.ios.result }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE_RESULT" = success
+          case "$TARGET" in
+            ''|all)
+              test "$ANDROID_RESULT" = success
+              test "$OHOS_RESULT" = success
+              test "$IOS_RESULT" = success
+              ;;
+            android) test "$ANDROID_RESULT" = success ;;
+            ohos) test "$OHOS_RESULT" = success ;;
+            ios) test "$IOS_RESULT" = success ;;
+            *) echo "Unsupported native target: $TARGET" >&2; exit 64 ;;
+          esac
+          echo "run_id=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Native producer jobs passed. Resolve artifact IDs and digests from this run: $GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+
+  # The called workflow exposes only the run ID. The caller resolves artifact
+  # metadata through the API, then downloads bytes only during app staging.
+
   ios:
     name: iOS SQLite native package
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios' }}
+    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'ios'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -268,13 +328,36 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and inspect XCFramework
         run: |
+          set -euo pipefail
           bash tool/ci/build-ios-sqlite.sh "$RUNNER_TEMP/ios-sqlite" 2>&1 | tee "$RUNNER_TEMP/ios-sqlite.log"
           echo 'Download native-ios-sqlite from Artifacts below (retained 14 days). This contains SQLite, not an iOS MySQL host.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Record iOS package manifest and outer checksum
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ios-sqlite'
+          archive = root / 'native-ios-sqlite.tar.gz'
+          manifest = {'format': 1, 'target': 'native-ios-sqlite', 'commit': os.environ['GITHUB_SHA'],
+                      'runId': os.environ['GITHUB_RUN_ID'], 'sqlite': '3.50.0',
+                      'mysql': None, 'signing': 'static_library_not_application',
+                      'checksRun': ['device and simulator Mach-O triples', 'XCFramework slice metadata'],
+                      'checksNotRun': ['device execution', 'application installation'],
+                      'files': {archive.name: hashlib.sha256(archive.read_bytes()).hexdigest()}}
+          (root / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          (root / 'SHA256SUMS').write_text(''.join(
+              f'{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n'
+              for name in [archive.name, 'manifest.json']))
+          PY
       - name: Upload iOS native package
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-ios-sqlite
-          path: ${{ runner.temp }}/ios-sqlite/native-ios-sqlite.tar.gz
+          path: |
+            ${{ runner.temp }}/ios-sqlite/native-ios-sqlite.tar.gz
+            ${{ runner.temp }}/ios-sqlite/manifest.json
+            ${{ runner.temp }}/ios-sqlite/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

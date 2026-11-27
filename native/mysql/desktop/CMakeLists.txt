@@ -50,8 +50,15 @@ foreach(target qfli_mysql_bridge qfli_mysql_launcher)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
   endif()
 endforeach()
+# A parent project whose install prefix is a generator expression (the Flutter
+# Windows runner) passes an absolute destination here.
+if(NOT DEFINED QFLI_MYSQL_INSTALL_DIR)
+  set(QFLI_MYSQL_INSTALL_DIR qfli_mysql)
+endif()
 install(TARGETS qfli_mysql_bridge qfli_mysql_launcher
-  RUNTIME DESTINATION qfli_mysql/bin LIBRARY DESTINATION qfli_mysql/lib)
+  RUNTIME DESTINATION "${QFLI_MYSQL_INSTALL_DIR}/bin"
+  LIBRARY DESTINATION "${QFLI_MYSQL_INSTALL_DIR}/lib"
+  ARCHIVE DESTINATION "${QFLI_MYSQL_INSTALL_DIR}/lib")
 if(QFLI_ORACLE_HOME)
   if(NOT EXISTS "${QFLI_ORACLE_HOME}/bin/mysqld${CMAKE_EXECUTABLE_SUFFIX}")
     message(FATAL_ERROR "Stage the full Oracle server distribution before packaging: ${QFLI_ORACLE_HOME}")
@@ -59,17 +66,18 @@ if(QFLI_ORACLE_HOME)
   foreach(directory bin lib share docs licenses)
     if(EXISTS "${QFLI_ORACLE_HOME}/${directory}")
       install(DIRECTORY "${QFLI_ORACLE_HOME}/${directory}/"
-        DESTINATION "qfli_mysql/${directory}" COMPONENT Runtime
+        DESTINATION "${QFLI_MYSQL_INSTALL_DIR}/${directory}" COMPONENT Runtime
+        USE_SOURCE_PERMISSIONS
         PATTERN "*.pdb" EXCLUDE PATTERN "*-debug.*" EXCLUDE
         PATTERN "*.a" EXCLUDE PATTERN "*.lib" EXCLUDE)
     endif()
   endforeach()
   foreach(file LICENSE README runtime.json)
     if(EXISTS "${QFLI_ORACLE_HOME}/${file}")
-      install(FILES "${QFLI_ORACLE_HOME}/${file}" DESTINATION qfli_mysql COMPONENT Runtime)
+      install(FILES "${QFLI_ORACLE_HOME}/${file}" DESTINATION "${QFLI_MYSQL_INSTALL_DIR}" COMPONENT Runtime)
     endif()
   endforeach()
   if(WIN32)
-    install(FILES "${QFLI_ORACLE_HOME}/lib/libmysql.dll" DESTINATION qfli_mysql/bin COMPONENT Runtime)
+    install(FILES "${QFLI_ORACLE_HOME}/lib/libmysql.dll" DESTINATION "${QFLI_MYSQL_INSTALL_DIR}/bin" COMPONENT Runtime)
   endif()
 endif()

@@ -1,0 +1,1265 @@
+#!/usr/bin/env python3
+"""GitHub-hosted, source-bound SQL application builds and real installer packages.
+
+No command other than ``plan`` may run outside a GitHub-hosted runner. This
+module has no import-time side effects; its regression tests run on GitHub only.
+The resolved input lock is a candidate, not an automatically trusted replacement:
+every input is checked again before it is consumed.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import re
+import shlex
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+PLATFORMS = ("android", "ios", "ohos", "linux", "windows", "macos")
+ANDROID_TARGETS = {"armeabi-v7a": "android-arm", "arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "arm64": (2, 183), "x86_64": (2, 62), "x64": (2, 62)}
+SIGNING = {
+    "android": "debug_key_for_testing_not_store_release",
+    "ios": "unsigned_requires_signing_before_device_installation",
+    "ohos": "unsigned_requires_signing_before_device_installation",
+    "windows": "unsigned_installer_and_executables",
+    "linux": "unsigned_debian_package",
+    "macos": "ad_hoc_application_not_notarized_unsigned_dmg",
+}
+PACKAGE_SUFFIXES = {"android": ".apk", "ohos": ".hap", "ios": ".xcarchive.zip", "windows": "-setup.exe", "linux": ".deb", "macos": ".dmg"}
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def plan(platform="all"):
+    platform = platform or "all"
+    if platform not in ("all", *PLATFORMS):
+        raise ValueError(f"Unknown platform: {platform}")
+    rows = [("android", abi, "ubuntu-24.04") for abi in ANDROID_TARGETS]
+    rows += [("ios", "arm64", "macos-15"), ("ohos", "arm64", "ubuntu-24.04"),
+             ("linux", "x64", "ubuntu-24.04"), ("windows", "x64", "windows-2025"),
+             ("macos", "arm64", "macos-15"), ("macos", "x64", "macos-15-intel")]
+    return {"include": [{"platform": p, "arch": a, "runner": r, "artifact": f"app-{p}-{a}"}
+                        for p, a, r in rows if platform == "all" or p == platform]}
+
+
+def require_runner():
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("Application builds, downloads, staging and packaging require a GitHub-hosted Actions runner; local execution is forbidden")
+
+
+def digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def load_lock(path):
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if value.get("format") != 1:
+        raise ValueError("Unsupported application input lock format")
+    for key in ("core", "flutter"):
+        if not HEX40.fullmatch(str(value.get(key, {}).get("commit", ""))):
+            raise ValueError(f"Missing pinned {key} commit")
+    flutter = value["flutter"]
+    for key in ("engine", "ohosEngine"):
+        if not HEX40.fullmatch(str(flutter.get(key, ""))):
+            raise ValueError(f"Missing Flutter {key} revision")
+    if not HEX40.fullmatch(str(flutter.get("tooling", {}).get("ref", ""))):
+        raise ValueError("Missing Flutter tooling dependency revision")
+    return value
+
+
+def validate_blob(entry, name):
+    if not HEX64.fullmatch(str(entry.get("sha256", ""))):
+        raise ValueError(f"{name}: missing SHA-256; run the GitHub-only input resolver and supply QFLI_APP_INPUTS_LOCK")
+    if type(entry.get("size")) is not int or entry["size"] <= 0:
+        raise ValueError(f"{name}: missing positive locked size")
+    url = urllib.parse.urlsplit(entry.get("url", ""))
+    if url.scheme != "https" or not url.hostname or url.username or url.password:
+        raise ValueError(f"{name}: an HTTPS input URL without embedded credentials is required")
+    return entry
+
+
+def redact(text):
+    for name in ("GITHUB_TOKEN", "GH_TOKEN"):
+        token = os.environ.get(name)
+        if token:
+            text = text.replace(token, "[redacted]")
+    text = re.sub(r"(?im)^.*(?:authorization\s*:|(?:password|token|secret|keypass|storepass)[\"']?\s*[:=]).*$", "[sensitive line redacted]", text)
+    return re.sub(r"(https?://[^\s?]+)\?[^\s]+", r"\1?[redacted]", text)
+
+
+def run(command, log, *, cwd=ROOT, env=None, timeout=3600):
+    require_runner()
+    command = [str(part) for part in command]
+    # On Windows .bat/.cmd files need cmd.exe, with subprocess's Windows quoting.
+    if os.name == "nt" and command[0].lower().endswith((".bat", ".cmd")):
+        command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c", subprocess.list2cmdline(command)]
+    log = Path(log)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    print("+ " + redact(shlex.join(command)), flush=True)
+    with log.open("w", encoding="utf-8") as stream:
+        stream.write("Command: " + redact(repr(command)) + "\n\n")
+        stream.flush()
+        result = subprocess.run(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+    output = log.read_text(encoding="utf-8", errors="replace").split("\n\n", 1)[1]
+    sanitized = redact(output)
+    log.write_text("Command: " + redact(repr(command)) + "\n\n" + sanitized, encoding="utf-8")
+    print(sanitized[-12000:], flush=True)
+    if result.returncode:
+        raise RuntimeError(f"Command failed ({result.returncode}); see {log.name}")
+    return output
+
+
+def publish_environment(values, paths=()):
+    for key, value in values.items():
+        if "\n" in str(value) or "\r" in str(value):
+            raise ValueError("Environment values cannot contain newlines")
+        os.environ[key] = str(value)
+    if paths:
+        os.environ["PATH"] = os.pathsep.join(map(str, paths)) + os.pathsep + os.environ.get("PATH", "")
+    if os.environ.get("GITHUB_ENV"):
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+            for key, value in values.items():
+                stream.write(f"{key}={value}\n")
+    if os.environ.get("GITHUB_PATH"):
+        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as stream:
+            for path in paths:
+                stream.write(str(path) + "\n")
+
+
+def required_file(path):
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError(f"Missing or empty required file: {path}")
+    return path
+
+
+def required_directory(path):
+    path = Path(path)
+    if not path.is_dir() or not any(path.iterdir()):
+        raise RuntimeError(f"Missing or empty required directory: {path}")
+    return path
+
+
+class Context:
+    def __init__(self, args):
+        self.args = args
+        self.platform, self.arch = args.platform, args.arch
+        self.artifact = f"app-{self.platform}-{self.arch}"
+        self.output = args.output_dir.resolve()
+        self.work = args.work_dir.resolve()
+        self.reports = self.output / "reports"
+        self.flutter_root = args.flutter_root.resolve()
+        self.lock_path = args.lock.resolve()
+        self.lock = load_lock(self.lock_path)
+        self.reports.mkdir(parents=True, exist_ok=True)
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.packages_owned = False
+        manifest_path = self.output / "manifest.json"
+        if manifest_path.exists():
+            self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            run_id = os.environ.get("GITHUB_RUN_ID")
+            attempt = os.environ.get("GITHUB_RUN_ATTEMPT")
+            github = self.manifest.get("github", {})
+            if (self.manifest.get("platform"), self.manifest.get("architecture"), self.manifest.get("inputLockSha256")) != (self.platform, self.arch, digest(self.lock_path)):
+                raise RuntimeError("Refusing to reuse evidence for another platform or input lock")
+            if github.get("runId") != run_id or github.get("runAttempt") != attempt or self.manifest.get("status") == "success":
+                raise RuntimeError("Refusing to reuse another run's or successful run's application output")
+        else:
+            self.manifest = {
+                "format": 1, "application": "QFLISQLab", "platform": self.platform,
+                "architecture": self.arch, "artifact": self.artifact, "status": "pending",
+                "sourceCommit": self.git_head(ROOT), "core": self.lock["core"],
+                "coreMigrationFinal": self.lock["core"].get("migrationFinal", False),
+                "inputLockSha256": digest(self.lock_path), "flutter": self.lock["flutter"],
+                "github": {"repository": os.environ.get("GITHUB_REPOSITORY"), "runId": os.environ.get("GITHUB_RUN_ID"), "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT")},
+                "runner": {key: os.environ.get(key) for key in ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion")},
+                "signing": SIGNING[self.platform], "inputs": {}, "packages": [], "checksRun": [],
+                "checksNotRun": ["device_or_emulator_execution", "installation_acceptance", "real_database_lifecycle_in_packaged_app", "store_signing_and_distribution"],
+                "installable": self.platform not in ("ios", "ohos"),
+            }
+            self.save()
+        expected_sha = os.environ.get("GITHUB_SHA")
+        if expected_sha and self.manifest.get("sourceCommit") != expected_sha:
+            raise RuntimeError("Application checkout HEAD differs from the GitHub event SHA")
+        self.save()
+
+    def save(self):
+        write_json(self.output / "manifest.json", self.manifest)
+
+    def git_head(self, directory):
+        return run(["git", "rev-parse", "HEAD"], self.reports / ("core-head.log" if directory != ROOT else "source-head.log"), cwd=directory).strip()
+
+    def command(self, command, name, **kwargs):
+        return run(command, self.reports / (name + ".log"), **kwargs)
+
+    def flutter(self, *parts, name, env=None):
+        executable = self.flutter_root / "bin" / ("flutter.bat" if os.name == "nt" else "flutter")
+        return self.command([executable, *parts], name, env=env)
+
+    def receipt(self, name, entry):
+        self.manifest["inputs"][name] = entry
+        self.save()
+
+
+class NoCredentialRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise RuntimeError("Refusing an insecure input download redirect")
+        redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
+        if redirected and urllib.parse.urlsplit(request.full_url).netloc != urllib.parse.urlsplit(newurl).netloc:
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def open_url(url, *, token=None):
+    require_runner()
+    headers = {"User-Agent": "qflistudio-sql-app-ci", "Accept": "application/vnd.github+json"}
+    if token:
+        if urllib.parse.urlsplit(url).netloc != "api.github.com":
+            raise ValueError("GitHub credentials may only be sent to api.github.com")
+        headers["Authorization"] = "Bearer " + token
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    request = urllib.request.Request(url, headers=headers)
+    # Never leak a signed redirect URL in an exception or subprocess argument.
+    try:
+        return urllib.request.build_opener(NoCredentialRedirect()).open(request, timeout=180)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"Input request failed with HTTP {error.code}; check permissions, expiry and locked input metadata") from None
+    except urllib.error.URLError:
+        raise RuntimeError("Input request failed; see the locked public input URL and retry on GitHub") from None
+
+
+def api(path):
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        raise RuntimeError("Native artifact metadata/download requires GITHUB_TOKEN with actions:read")
+    with open_url("https://api.github.com/" + path.lstrip("/"), token=token) as stream:
+        return json.load(stream)
+
+
+def download(entry, destination, name, *, token=None):
+    validate_blob(entry, name)
+    require_runner()
+    destination = Path(destination)
+    if destination.exists():
+        if destination.stat().st_size == entry["size"] and digest(destination) == entry["sha256"]:
+            return destination
+        raise RuntimeError(f"Existing cached input differs from lock: {name}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_name(destination.name + ".partial")
+    try:
+        with open_url(entry["url"], token=token) as source, partial.open("wb") as target:
+            size = 0
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > entry["size"]:
+                    raise RuntimeError(f"Input exceeds locked size: {name}")
+                target.write(chunk)
+        if partial.stat().st_size != entry["size"] or digest(partial) != entry["sha256"]:
+            raise RuntimeError(f"Input size/SHA-256 mismatch: {name}")
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
+    return destination
+
+
+def relative_path(name):
+    path = PurePosixPath(name)
+    if not name or "\\" in name or path.is_absolute() or ".." in path.parts or ":" in name:
+        raise ValueError(f"Unsafe archive/checksum path: {name}")
+    return path
+
+
+def extract_archive(archive, destination):
+    destination = Path(destination)
+    if destination.exists() and any(destination.iterdir()):
+        raise RuntimeError(f"Extraction requires a fresh directory: {destination}")
+    destination.mkdir(parents=True, exist_ok=True)
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as package:
+            names = set()
+            for item in package.infolist():
+                relative_path(item.filename)
+                if item.filename in names or stat.S_ISLNK(item.external_attr >> 16):
+                    raise ValueError("Duplicate or symlink ZIP member")
+                names.add(item.filename)
+            package.extractall(destination)
+    else:
+        with tarfile.open(archive, "r:*") as package:
+            seen = set()
+            for member in package:
+                # Oracle archives can include a harmless './' root entry.
+                if member.name.rstrip("/") in (".", "") and member.isdir():
+                    continue
+                relative_path(member.name)
+                if member.name in seen:
+                    raise ValueError("Duplicate tar member")
+                seen.add(member.name)
+                package.extract(member, destination, filter="data")
+    return destination
+
+
+def verify_checksums(root):
+    root = Path(root).resolve()
+    checksums = required_file(root / "SHA256SUMS")
+    seen = set()
+    for line in checksums.read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+        if not match:
+            raise ValueError("Invalid SHA256SUMS entry")
+        expected, name = match.groups()
+        relative_path(name)
+        path = (root / name).resolve()
+        if name in seen or not path.is_relative_to(root) or not path.is_file() or digest(path) != expected:
+            raise RuntimeError(f"Package checksum mismatch or unsafe target: {name}")
+        seen.add(name)
+    if not seen:
+        raise RuntimeError("Empty SHA256SUMS")
+    actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS"}
+    if actual != seen:
+        raise RuntimeError(f"SHA256SUMS does not cover every package file: {sorted(actual ^ seen)}")
+    return seen
+
+
+def setup_flutter(context):
+    sdk, lock = context.flutter_root, context.lock["flutter"]
+    sdk.mkdir(parents=True, exist_ok=True)
+    if not (sdk / ".git").exists():
+        context.command(["git", "init", sdk], "flutter-init")
+        context.command(["git", "remote", "add", "origin", lock["repository"]], "flutter-origin", cwd=sdk)
+    remote = context.command(["git", "remote", "get-url", "origin"], "flutter-origin-check", cwd=sdk).strip()
+    if remote != lock["repository"]:
+        raise RuntimeError("Flutter SDK origin differs from the input lock")
+    tag = "refs/tags/" + lock["tag"]
+    for attempt in range(3):
+        try:
+            context.command(["git", "fetch", "--depth", "1", "origin", f"{tag}:{tag}"], f"flutter-fetch-{attempt + 1}", cwd=sdk, timeout=900)
+            break
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if attempt == 2:
+                raise
+            time.sleep(5)
+    if context.command(["git", "rev-parse", tag + "^{commit}"], "flutter-tag", cwd=sdk).strip() != lock["commit"]:
+        raise RuntimeError("Flutter release tag differs from the pinned commit")
+    context.command(["git", "checkout", "--detach", tag], "flutter-checkout", cwd=sdk)
+    for name, expected in (("engine.version", lock["engine"]), ("engine.ohos.version", lock["ohosEngine"]), ("engine.ohos.har.version", lock["ohosEngine"])):
+        if (sdk / "bin/internal" / name).read_text(encoding="utf-8").strip() != expected:
+            raise RuntimeError(f"Flutter engine mismatch: {name}")
+    tooling = lock["tooling"]
+    override = "dependency_overrides:\n"
+    for package in tooling["packages"]:
+        override += f"  {package}:\n    git:\n      url: {tooling['repository']}\n      path: pkgs/{package}\n      ref: {tooling['ref']}\n"
+    (sdk / "packages/flutter_tools/pubspec_overrides.yaml").write_text(override, encoding="utf-8")
+    publish_environment({"QFLI_FLUTTER_ROOT": sdk, "FLUTTER_SUPPRESS_ANALYTICS": "true"}, [sdk / "bin"])
+    context.flutter("config", "--no-analytics", "--enable-ohos" if context.platform == "ohos" else "--no-enable-ohos", name="flutter-config")
+    version = json.loads(context.flutter("--version", "--machine", name="flutter-version"))
+    if (version.get("frameworkRevision") != lock["commit"] or version.get("frameworkVersion") != lock["tag"] or not version.get("dartSdkVersion", "").startswith(lock["dartPrefix"])):
+        raise RuntimeError("Flutter/Dart version does not match the lock")
+    if context.platform in ("windows", "linux", "macos"):
+        context.flutter("config", "--enable-" + context.platform + "-desktop", name="flutter-desktop-config")
+    context.flutter("precache", "--" + context.platform, name="flutter-precache")
+    locks = []
+    for index, path in enumerate((sdk / "pubspec.lock", sdk / "packages/flutter_tools/pubspec.lock")):
+        if path.is_file():
+            locks.append(path.read_text(encoding="utf-8"))
+            shutil.copy2(path, context.reports / f"flutter-tooling-{index}.lock")
+    for package in tooling["packages"]:
+        blocks = [m.group(1) for text in locks for m in re.finditer(r"(?ms)^  " + re.escape(package) + r":\n(.*?)(?=^  [a-zA-Z_]|\Z)", text)]
+        if not any(re.search(r"resolved-ref:\s*[\"']?" + tooling["ref"], block) for block in blocks):
+            raise RuntimeError(f"Flutter tooling {package} did not resolve to its pinned revision")
+    context.manifest["flutterVersion"] = version
+    context.manifest["flutterReady"] = True
+    context.save()
+
+
+def setup_ohos(context):
+    if context.platform != "ohos":
+        raise ValueError("setup-ohos is only valid for OHOS")
+    lock = context.lock["ohosTools"]
+    archive = context.work / "ohos-tools.tar.gz"
+    if archive.exists():
+        raise RuntimeError("Use a fresh OHOS tools workspace")
+    with archive.open("wb") as combined:
+        for index, entry in enumerate(lock["parts"]):
+            part = download(entry, context.work / f"ohos-tools.part{index}", f"OHOS tools part {index}")
+            with part.open("rb") as stream:
+                shutil.copyfileobj(stream, combined, 1024 * 1024)
+            part.unlink()
+    if digest(archive) != lock["sha256"]:
+        raise RuntimeError("Combined OHOS tools SHA-256 mismatch")
+    sdk = extract_archive(archive, context.work / "ohos-tools") / "command-line-tools"
+    metadata = json.loads(required_file(sdk / "sdk/default/sdk-pkg.json").read_text(encoding="utf-8"))
+    if str(metadata.get("data", {}).get("apiVersion")) != str(lock["apiVersion"]):
+        raise RuntimeError("OHOS command-line tools SDK API differs from lock")
+    write_json(context.reports / "ohos-sdk.json", metadata)
+    publish_environment({"HOS_SDK_HOME": sdk / "sdk", "DEVECO_SDK_HOME": sdk / "sdk", "DEVECO_NODE_HOME": sdk / "tool/node"}, [sdk / "bin", sdk / "tool/node/bin"])
+    context.command([sdk / "bin/ohpm", "--version"], "ohpm-version")
+    context.command([sdk / "bin/hvigorw", "--version"], "hvigor-version")
+    context.receipt("ohosTools", {"release": lock["release"], "sha256": lock["sha256"], "parts": lock["parts"], "apiVersion": lock["apiVersion"], "provenance": "third_party_repackaged_mirror"})
+
+
+def sanitize_ohos_profiles(profile, entry):
+    """Return sanitized fixture values without logging any signing material."""
+    profile = json.loads(json.dumps(profile))
+    entry = json.loads(json.dumps(entry))
+    profile["app"]["signingConfigs"] = []
+    for product in profile["app"]["products"]:
+        product.pop("signingConfig", None)
+        product.pop("compileSdkVersion", None)
+    entry.setdefault("buildOption", {}).setdefault("externalNativeOptions", {})["abiFilters"] = ["arm64-v8a"]
+    return profile, entry
+
+
+def unsigned_ohos_checkout(context):
+    require_runner()
+    paths = ["ohos/build-profile.json5", "ohos/entry/build-profile.json5"]
+    status = context.command(["git", "status", "--porcelain", "--", *paths], "ohos-clean-profiles")
+    if status.strip():
+        raise RuntimeError("Refusing to replace modified OHOS profiles")
+    import json5
+    profile, entry = (json5.loads((ROOT / path).read_text(encoding="utf-8")) for path in paths)
+    profile, entry = sanitize_ohos_profiles(profile, entry)
+    # No original profile or signing paths are copied into reports.
+    for path, value in zip(paths, (profile, entry)):
+        write_json(ROOT / path, value)
+    context.manifest["ohosProfile"] = {"unsigned": True, "abiFilters": ["arm64-v8a"], "compileSdk": "verified_bundled_default"}
+    context.save()
+
+
+def validate_current_native_source(entry, container, run_metadata, job, metadata):
+    """Authenticate the reusable application's API head and actual build source."""
+    require_runner()
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    source = os.environ.get("GITHUB_SHA", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    checks = (bool(repository), container["repository"].lower() == repository.lower(),
+              str(run_metadata.get("id")) == os.environ.get("GITHUB_RUN_ID"),
+              HEX40.fullmatch(source) is not None, entry.get("sourceSha") == source,
+              type(entry.get("runAttempt")) is int and entry["runAttempt"] > 0,
+              str(entry.get("runAttempt")) == attempt,
+              run_metadata.get("run_attempt") == entry.get("runAttempt"),
+              job.get("run_attempt") == entry.get("runAttempt"),
+              run_metadata.get("event") == event_name,
+              run_metadata.get("status") in ("in_progress", "completed"))
+    if not all(checks):
+        raise RuntimeError("Reusable native input is not from this authenticated application run/source/attempt")
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    except (KeyError, OSError, ValueError) as error:
+        raise RuntimeError("Reusable native input requires the authenticated event payload") from error
+    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+        raise RuntimeError("Reusable native event repository differs from this application")
+    if event_name == "pull_request":
+        pull_request = event.get("pull_request", {})
+        if (pull_request.get("head", {}).get("sha") != entry["headSha"]
+                or pull_request.get("merge_commit_sha") != source):
+            raise RuntimeError("Reusable PR native API head or merge build source differs from the event")
+    elif event_name in ("push", "workflow_dispatch"):
+        if entry["headSha"] != source or event_name == "push" and event.get("after") != source:
+            raise RuntimeError("Reusable native API head differs from this push/dispatch build source")
+    else:
+        raise RuntimeError("Unsupported reusable native application event")
+    # Artifacts survive reruns. Bind the selected bytes to this producer attempt,
+    # not merely to the run ID shared by every attempt.
+    try:
+        created = datetime.fromisoformat(metadata["created_at"].replace("Z", "+00:00"))
+        started = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
+        completed = datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+        fresh = all(value.tzinfo is not None for value in (started, created, completed)) and started <= created <= completed
+    except (KeyError, AttributeError, TypeError, ValueError) as error:
+        raise RuntimeError("Reusable native input requires artifact and producer attempt timestamps") from error
+    if not fresh:
+        raise RuntimeError("Reusable native artifact was not created during this producer attempt")
+    return source
+
+
+def validate_native_metadata(name, entry, container, metadata, run_metadata, job):
+    expected_run = entry.get("runId", container["runId"])
+    head = entry.get("headSha")
+    if type(entry.get("id")) is not int or not HEX64.fullmatch(str(entry.get("sha256", ""))):
+        raise ValueError(f"{name}: unresolved artifact id or SHA-256; regenerate native inputs on GitHub")
+    if not HEX40.fullmatch(str(head or "")):
+        raise ValueError(f"{name}: producer source commit is required")
+    if metadata.get("expired") or datetime.fromisoformat(metadata["expires_at"].replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+        raise RuntimeError(f"{name}: artifact expired; run Mobile native builds and resolve fresh native inputs")
+    workflow = metadata.get("workflow_run", {})
+    repository = container["repository"].lower()
+    workflow_path = str(run_metadata.get("path", "")).split("@", 1)[0]
+    native_path = ".github/workflows/native-build.yml"
+    app_path = ".github/workflows/app-build.yml"
+    standalone = workflow_path in (native_path, repository + "/" + native_path)
+    current_app = workflow_path == app_path
+    checks = (metadata.get("id") == entry["id"], metadata.get("name") == name,
+              metadata.get("size_in_bytes") == entry.get("size"), metadata.get("digest") == "sha256:" + entry["sha256"],
+              workflow.get("id") == expected_run, workflow.get("head_sha") == head,
+              run_metadata.get("id") == expected_run, run_metadata.get("head_sha") == head,
+              run_metadata.get("repository", {}).get("full_name", "").lower() == repository,
+              job.get("id") == entry.get("producerJobId"), job.get("run_id") == expected_run,
+              job.get("status") == "completed", job.get("conclusion") == "success",
+              "self-hosted" not in job.get("labels", []),
+              str(job.get("runner_name", "")).startswith("GitHub Actions"))
+    if not all(checks):
+        raise RuntimeError(f"{name}: artifact/producer provenance differs from the resolved lock")
+    if name == "native-ohos-arm64":
+        expected_job = "OHOS native (arm64)"
+    elif name.removeprefix("native-android-") in ANDROID_TARGETS and name.startswith("native-android-"):
+        expected_job = "Android native (" + name.removeprefix("native-android-") + ")"
+    else:
+        raise RuntimeError(f"{name}: unsupported native artifact target")
+    job_name = str(job.get("name", ""))
+    if job_name != expected_job and not job_name.endswith(" / " + expected_job):
+        raise RuntimeError(f"{name}: artifact producer job has the wrong target")
+    if entry.get("expiresAt") and metadata["expires_at"] != entry["expiresAt"]:
+        raise RuntimeError(f"{name}: artifact expiry metadata changed")
+    if current_app:
+        if job_name != "Fresh native inputs / " + expected_job:
+            raise RuntimeError(f"{name}: expected the current application's reusable native producer")
+        return validate_current_native_source(entry, container, run_metadata, job, metadata)
+    # Historical standalone native runs can have a failed aggregate conclusion;
+    # the selected target must still have completed successfully.
+    if not standalone or run_metadata.get("status") != "completed":
+        raise RuntimeError(f"{name}: expected a completed native workflow or this authenticated application parent")
+    if entry.get("sourceSha", head) != head:
+        raise RuntimeError(f"{name}: standalone native build source differs from its API head")
+    return head
+
+
+def validate_native_manifest(name, entry, manifest, source):
+    if (manifest.get("target") != name or manifest.get("commit") != source
+            or str(manifest.get("runId")) != str(entry["runId"])):
+        raise RuntimeError("Native package internal manifest does not match the locked producer/build source")
+
+
+def fetch_native(context, name):
+    container = context.lock["nativeArtifacts"]
+    entry = container["artifacts"].get(name, {})
+    if type(entry.get("id")) is not int or type(entry.get("producerJobId")) is not int:
+        raise ValueError(f"{name}: unresolved native input; run native workflow plus input resolver on GitHub")
+    repository = container["repository"]
+    prefix = f"repos/{repository}/actions"
+    metadata = api(f"{prefix}/artifacts/{entry['id']}")
+    run_metadata = api(f"{prefix}/runs/{entry.get('runId', container['runId'])}")
+    job = api(f"{prefix}/jobs/{entry['producerJobId']}")
+    source = validate_native_metadata(name, entry, container, metadata, run_metadata, job)
+    blob = dict(entry, url=f"https://api.github.com/{prefix}/artifacts/{entry['id']}/zip")
+    archive = download(blob, context.work / (name + ".zip"), name, token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+    outer = extract_archive(archive, context.work / (name + "-outer"))
+    verify_checksums(outer)
+    inner = required_file(outer / (name + ".tar.gz"))
+    package = extract_archive(inner, context.work / (name + "-package"))
+    verify_checksums(package)
+    manifest = json.loads(required_file(package / "manifest.json").read_text(encoding="utf-8"))
+    validate_native_manifest(name, {**entry, "runId": entry.get("runId", container["runId"])}, manifest, source)
+    context.receipt(name, {**entry, "repository": repository, "runId": entry.get("runId", container["runId"]), "outerAndInnerChecksumsVerified": True})
+    return package
+
+
+def archive_input(context, name):
+    entry = context.lock["archives"][name]
+    filename = Path(urllib.parse.urlsplit(entry["url"]).path).name
+    archive = download(entry, context.work / "downloads" / filename, name)
+    context.receipt(name, entry)
+    return archive
+
+
+def one_root(path):
+    children = [p for p in Path(path).iterdir() if p.name not in ("__MACOSX",)]
+    if len(children) != 1 or not children[0].is_dir():
+        raise RuntimeError("Expected one top-level Oracle archive directory")
+    return children[0]
+
+
+def stage(context):
+    core = ROOT.parent / "qflistudio-core"
+    if context.git_head(core) != context.lock["core"]["commit"]:
+        raise RuntimeError("Shared core checkout differs from core.commit")
+    if not re.search(r"(?m)^name:\s*qfli_studio_core\s*$", (core / "pubspec.yaml").read_text(encoding="utf-8")):
+        raise RuntimeError("Shared core Dart package must remain qfli_studio_core")
+    app_spec = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
+    if "../qflistudio-core" not in app_spec or "../qfli_studio_core" in app_spec:
+        raise RuntimeError("Application path dependencies must use canonical sibling ../qflistudio-core")
+    context.manifest["coreCommit"] = context.lock["core"]["commit"]
+    context.manifest["coreCheckout"] = str(core)
+    context.manifest["protectedSources"] = {name: digest(ROOT / name) for name in ("macos/Runner.xcodeproj/project.pbxproj", "ios/Runner.xcodeproj/project.pbxproj")}
+    if context.platform == "android":
+        package = fetch_native(context, "native-android-" + context.arch)
+        readelf = shutil.which("llvm-readelf-18") or shutil.which("llvm-readelf")
+        if not readelf:
+            raise RuntimeError("Production Android stager requires llvm-readelf-18")
+        context.command(["pwsh", "-NoProfile", "-File", "native/mysql/android/stage.ps1", "-Abi", context.arch, "-Runtime", package / "mysql", "-ReadElf", readelf], "android-native-stage")
+    elif context.platform == "ohos":
+        package = fetch_native(context, "native-ohos-arm64")
+        destination = ROOT / "build/mysql-port/package"
+        # Never clear a potentially source-bound developer package. A hosted
+        # checkout must start fresh, and conflicting files fail closed.
+        if destination.exists() and any(destination.iterdir()):
+            raise RuntimeError("OHOS runtime staging destination already contains files")
+        for directory in ("libs", "rawfile"):
+            source = required_directory(package / directory)
+            shutil.copytree(source, destination / directory, ignore=lambda folder, names: ["libqfli_sql.so"] if Path(folder).name == "arm64-v8a" and "libqfli_sql.so" in names else [])
+        unsigned_ohos_checkout(context)
+    elif context.platform in ("windows", "linux", "macos"):
+        source_archive = archive_input(context, "mysql-source")
+        source = one_root(extract_archive(source_archive, context.work / "mysql-source"))
+        required_file(source / "extra/rapidjson/include/rapidjson/document.h")
+        values = {"QFLI_MYSQL_SOURCE": source}
+        archive = archive_input(context, f"mysql-{context.platform}-{context.arch}")
+        if context.platform == "windows":
+            destination = context.work / "mysql-windows"
+            context.command(["pwsh", "-NoProfile", "-File", "native/mysql/desktop/stage-windows.ps1", "-Archive", archive, "-Destination", destination], "windows-native-stage")
+            oracle = destination / "mysql-8.4.6-winx64"
+        else:
+            oracle = one_root(extract_archive(archive, context.work / "mysql-binary"))
+        for name in ("include/mysql.h", "LICENSE", "bin/mysqld.exe" if context.platform == "windows" else "bin/mysqld"):
+            required_file(oracle / name)
+        required_directory(oracle / "share")
+        values["QFLI_ORACLE_HOME"] = oracle
+        if context.platform == "linux":
+            required_directory(oracle / "lib/plugin")
+            required_file(oracle / "lib/libmysqlclient.so")
+            # Oracle's minimal generic tarball can omit pkg-config metadata.
+            # Generate metadata for this verified SDK, never discover host MySQL.
+            pc = oracle / "lib/pkgconfig/mysqlclient.pc"
+            pc.parent.mkdir(parents=True, exist_ok=True)
+            pc.write_text(f"prefix={oracle}\nlibdir=${{prefix}}/lib\nincludedir=${{prefix}}/include\n\nName: mysqlclient\nDescription: Pinned Oracle MySQL client\nVersion: 8.4.6\nLibs: -L${{libdir}} -lmysqlclient\nCflags: -I${{includedir}}\n", encoding="utf-8")
+            values["PKG_CONFIG_PATH"] = str(pc.parent)
+            # MySQL 8.4 generic binaries need libaio.so.1; Ubuntu 24.04 t64
+            # exposes libaio.so.1t64. Keep any compatibility symlink runner-only.
+            candidates = list(Path("/usr/lib/x86_64-linux-gnu").glob("libaio.so.1t64*"))
+            if candidates and not (oracle / "lib/libaio.so.1").exists():
+                (oracle / "lib/libaio.so.1").symlink_to(candidates[0].resolve())
+                # The package must not retain an absolute runner-only symlink.
+                target = (oracle / "lib/libaio.so.1").resolve()
+                (oracle / "lib/libaio.so.1").unlink()
+                shutil.copy2(target, oracle / "lib/libaio.so.1")
+            values["LD_LIBRARY_PATH"] = str(oracle / "lib") + os.pathsep + str(oracle / "lib/private")
+        elif context.platform == "macos":
+            architecture = "x86_64" if context.arch == "x64" else "arm64"
+            minimums = []
+            native_count = 0
+            for path in sorted(oracle.rglob("*")):
+                if not path.is_file():
+                    continue
+                with path.open("rb") as stream:
+                    magic = stream.read(4)
+                if magic not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                    continue
+                native_count += 1
+                output = context.command(["xcrun", "vtool", "-show-build", path], f"oracle-minimum-{native_count}")
+                versions = re.findall(r"\bminos\s+(\d+(?:\.\d+){0,2})", output)
+                if not versions:
+                    raise RuntimeError(f"Cannot read Oracle minimum macOS: {path.name}")
+                minimums.extend(versions)
+            if not minimums:
+                raise RuntimeError("No Oracle macOS native inputs were inspected")
+            key = lambda value: tuple((list(map(int, value.split("."))) + [0, 0])[:3])
+            oracle_minimum = max(minimums, key=key)
+            deployment = max(("10.15", oracle_minimum), key=key)
+            values.update({"QFLI_MYSQL_MACOS_" + context.arch.upper(): oracle,
+                           "FLUTTER_XCODE_ARCHS": architecture, "FLUTTER_XCODE_ONLY_ACTIVE_ARCH": "YES",
+                           "FLUTTER_XCODE_CODE_SIGN_IDENTITY": "-", "FLUTTER_XCODE_CODE_SIGN_STYLE": "Manual",
+                           "FLUTTER_XCODE_CODE_SIGNING_REQUIRED": "YES", "FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET": deployment})
+            context.manifest["macos"] = {"oracleMinimumOS": oracle_minimum, "appliedDeploymentTarget": deployment, "trackedProjectTargetUnchanged": True}
+        publish_environment(values)
+        context.manifest["buildEnvironment"] = {key: str(value) for key, value in values.items()}
+    elif context.platform == "ios":
+        context.manifest["databaseEngines"] = ["SQLite"]
+        context.manifest["checksNotRun"].append("iOS_MySQL_host_not_implemented")
+    context.manifest["staged"] = True
+    context.save()
+
+
+def build(context):
+    if not context.manifest.get("staged") or not context.manifest.get("flutterReady"):
+        raise RuntimeError("Build requires verified Flutter setup and native staging")
+    env = os.environ.copy()
+    env.update(context.manifest.get("buildEnvironment", {}))
+    context.flutter("pub", "get", name="pub-get", env=env)
+    package_file = ROOT / ".dart_tool/package_config.json"
+    package_config = json.loads(required_file(package_file).read_text(encoding="utf-8"))
+    packages = {entry["name"]: entry for entry in package_config.get("packages", [])}
+    for name, expected in (("qfli_studio_core", ROOT.parent / "qflistudio-core"),
+                           ("re_editor", ROOT.parent / "qflistudio-core/vendor/re_editor")):
+        entry = packages.get(name)
+        if not entry:
+            raise RuntimeError(f"Resolved Dart package is missing: {name}")
+        uri = urllib.parse.urljoin(package_file.as_uri(), entry["rootUri"])
+        parsed = urllib.parse.urlsplit(uri)
+        if parsed.scheme != "file":
+            raise RuntimeError(f"Dart path dependency unexpectedly resolves remotely: {name}")
+        resolved = Path(urllib.request.url2pathname(parsed.path)).resolve()
+        if resolved != expected.resolve():
+            raise RuntimeError(f"Dart package resolves outside the pinned canonical sibling: {name}")
+    context.manifest["corePackageBindingVerified"] = True
+    common = ["--release", "--target", "lib/main.dart"]
+    command = {
+        "android": ["apk", *common, "--pub", "--target-platform", ANDROID_TARGETS.get(context.arch, "invalid")],
+        "ohos": ["hap", *common, "--no-pub", "--no-codesign", "--target-platform", "ohos-arm64"],
+        "ios": ["ipa", *common, "--no-pub", "--no-codesign"],
+    }.get(context.platform, [context.platform, *common, "--no-pub"])
+    context.flutter("build", *command, name="application-build", env=env)
+    for name, expected in context.manifest.get("protectedSources", {}).items():
+        if digest(ROOT / name) != expected:
+            raise RuntimeError(f"Build unexpectedly changed protected source: {name}")
+    context.manifest["built"] = True
+    context.save()
+
+
+def inspect_elf(data, abi, *, android=False):
+    expected_class, machine = MACHINES[abi]
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4:6] != bytes((expected_class, 1)):
+        raise RuntimeError(f"Expected matching little-endian ELF for {abi}")
+    kind, actual_machine = struct.unpack_from("<HH", data, 16)
+    if actual_machine != machine or kind not in (2, 3):
+        raise RuntimeError(f"Wrong ELF machine/type for {abi}")
+    if expected_class == 2:
+        if len(data) < 64:
+            raise RuntimeError("Truncated ELF64 header")
+        offset = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        minimum, offset_at, address_at, alignment_at = 56, 8, 16, 48
+        number = "<Q"
+    else:
+        offset = struct.unpack_from("<I", data, 28)[0]
+        size, count = struct.unpack_from("<HH", data, 42)
+        minimum, offset_at, address_at, alignment_at = 32, 4, 8, 28
+        number = "<I"
+    if size < minimum or count == 0 or offset + size * count > len(data):
+        raise RuntimeError("Invalid ELF program header table")
+    loads = 0
+    for index in range(count):
+        entry = offset + index * size
+        if struct.unpack_from("<I", data, entry)[0] == 1:
+            loads += 1
+            file_offset = struct.unpack_from(number, data, entry + offset_at)[0]
+            address = struct.unpack_from(number, data, entry + address_at)[0]
+            alignment = struct.unpack_from(number, data, entry + alignment_at)[0]
+            if android and (alignment < 16384 or file_offset % 16384 != address % 16384):
+                raise RuntimeError("Android ELF lacks 16-KiB LOAD compatibility")
+    if not loads:
+        raise RuntimeError("ELF has no LOAD segments")
+    return {"class": expected_class * 32, "machine": machine, "loadSegments": loads}
+
+
+def inspect_pe(path):
+    data = required_file(path).read_bytes()
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise RuntimeError(f"Expected PE executable: {path.name}")
+    offset = struct.unpack_from("<I", data, 60)[0]
+    if len(data) < offset + 6 or data[offset:offset + 4] != b"PE\0\0" or struct.unpack_from("<H", data, offset + 4)[0] != 0x8664:
+        raise RuntimeError(f"Expected Windows x64 executable: {path.name}")
+
+
+def version_from_pubspec(text):
+    match = re.search(r"(?m)^version:\s*[\"']?([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?[\"']?\s*$", text)
+    if not match:
+        raise ValueError("App version must be a numeric semantic version with optional numeric build")
+    return match.group(1), match.group(2) or "1"
+
+
+def declared_flutter_assets(root):
+    """Read the pinned pubspec's scalar asset lists and explicit font assets.
+
+    This intentionally supports the checked-in declaration form, not arbitrary
+    YAML. A new declaration form must be reviewed rather than silently skipped.
+    Directory declarations include immediate files, not nested skill sources.
+    """
+    text = required_file(root / "pubspec.yaml").read_text(encoding="utf-8")
+    flutter = re.search(r"(?ms)^flutter:[ \t]*\n(.*?)(?=^[^\s#]|\Z)", text)
+    if not flutter:
+        raise RuntimeError("Missing Flutter asset declarations")
+    declarations = []
+    section = None
+    for line in flutter.group(1).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if re.match(r"^  \S", line):
+            section = line.strip().split(":", 1)[0]
+            if section in ("assets", "fonts") and line.strip() != section + ":":
+                raise RuntimeError("Unsupported inline Flutter asset/font declarations")
+            continue
+        match = None
+        if section == "assets":
+            match = re.fullmatch(r"    - (.+?)\s*", line)
+            if not match:
+                raise RuntimeError("Unsupported Flutter asset declaration")
+        elif section == "fonts":
+            match = re.fullmatch(r"        - asset:\s*(.+?)\s*", line)
+            if not match and re.search(r"\basset:", line):
+                raise RuntimeError("Unsupported Flutter font asset declaration")
+        if match:
+            value = match.group(1).split(" #", 1)[0].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            relative_path(value)
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", value):
+                raise RuntimeError("Unsupported Flutter asset path")
+            declarations.append(value)
+    expected = {}
+    for name in declarations:
+        path = root / name
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise RuntimeError("Flutter asset resolves outside its source package")
+        if name.endswith("/"):
+            if not path.is_dir():
+                raise RuntimeError(f"Missing declared Flutter asset directory: {name}")
+            sources = [p for p in sorted(path.iterdir()) if p.is_file()]
+            # Flutter includes resolution variants, but does not recurse through
+            # arbitrary nested directories such as assets/skills/*/SKILL.md.
+            for variant in sorted(path.iterdir()):
+                if variant.is_dir() and re.fullmatch(r"\d+(?:\.\d+)?x", variant.name):
+                    sources.extend(p for p in sorted(variant.iterdir()) if p.is_file())
+        else:
+            sources = [required_file(path)]
+        for source in sources:
+            if not source.resolve().is_relative_to(root.resolve()):
+                raise RuntimeError("Flutter asset resolves outside its source package")
+            expected[source.relative_to(root).as_posix()] = source
+    return expected
+
+
+def inspect_assets(context, names, read):
+    expected = declared_flutter_assets(ROOT)
+    core = ROOT.parent / "qflistudio-core"
+    expected.update({"packages/qfli_studio_core/" + name: source
+                     for name, source in declared_flutter_assets(core).items()})
+    receipts = []
+    for name, source in expected.items():
+        matches = [item for item in names if item.endswith("flutter_assets/" + name)]
+        if len(matches) != 1 or hashlib.sha256(read(matches[0])).hexdigest() != digest(source):
+            raise RuntimeError(f"Missing, duplicate or source-mismatched Flutter asset: {name}")
+        receipts.append(name)
+    context.manifest["assetCountVerified"] = len(receipts)
+
+
+def inspect_mobile(context):
+    if context.platform == "android":
+        source = required_file(ROOT / "build/app/outputs/flutter-apk/app-release.apk")
+        libraries = ("libqfli_mysqld_exec.so", "libqfli_mysql_launcher_exec.so", "libqfli_mysql_bridge.so", "libc++_shared.so", "libflutter.so", "libapp.so", "libqfli_sqlite.so")
+        prefix = f"lib/{context.arch}/"
+    else:
+        source = required_file(ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap")
+        libraries = ("libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so", "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so")
+        prefix = "libs/arm64-v8a/"
+    receipts = []
+    with zipfile.ZipFile(source) as package:
+        names = package.namelist()
+        if len(names) != len(set(names)):
+            raise RuntimeError("Duplicate entries in application package")
+        for name in names:
+            if name.startswith("libs/" if context.platform == "ohos" else "lib/") and name.endswith(".so") and not name.startswith(prefix):
+                raise RuntimeError(f"Unexpected packaged ABI: {name}")
+        for name in libraries:
+            target = prefix + name
+            if target not in names:
+                raise RuntimeError(f"Required native library absent: {target}")
+            receipts.append({"path": target, **inspect_elf(package.read(target), context.arch if context.platform == "android" else "arm64", android=context.platform == "android")})
+        if context.platform == "android":
+            for suffix in (f"assets/mysql-{context.arch}.json", f"assets/mysql-{context.arch}.zip"):
+                if suffix not in names:
+                    raise RuntimeError(f"Missing Android Oracle resources: {suffix}")
+            sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
+            tools = sorted((sdk / "build-tools").glob("*/apksigner*"))
+            if not tools:
+                raise RuntimeError("Android build-tools apksigner is required")
+            context.command([tools[-1], "verify", "--verbose", "--print-certs", source], "apk-signature")
+        else:
+            if not any(name.endswith("resources/rawfile/mysql/runtime.json") for name in names):
+                raise RuntimeError("Missing OHOS Oracle runtime.json")
+            if names.count(prefix + "libqfli_sql.so") != 1:
+                raise RuntimeError("OHOS must contain exactly one SQLite native library")
+        inspect_assets(context, names, package.read)
+    write_json(context.reports / "native-libraries.json", receipts)
+    return source
+
+
+def desktop_required(platform):
+    common = ("data/icudtl.dat", "qfli_mysql/LICENSE", "qfli_mysql/share/english/errmsg.sys")
+    if platform == "windows":
+        return common + ("qfli_sql.exe", "flutter_windows.dll", "qfli_sqlite.dll", "data/app.so", "qfli_mysql/bin/mysqld.exe", "qfli_mysql/bin/qfli_mysql_launcher.exe", "qfli_mysql/bin/qfli_mysql_bridge.dll", "qfli_mysql/bin/libmysql.dll", "qfli_mysql/runtime.json")
+    if platform == "linux":
+        return common + ("qfli_sql", "lib/libflutter_linux_gtk.so", "lib/libapp.so", "lib/libqfli_sqlite.so", "qfli_mysql/bin/mysqld", "qfli_mysql/bin/qfli_mysql_launcher", "qfli_mysql/lib/libqfli_mysql_bridge.so", "qfli_mysql/lib/libmysqlclient.so")
+    raise ValueError("Not a flat desktop platform")
+
+
+def inspect_linux_dependencies(context, bundle, env):
+    checked = []
+    bridge = "qfli_mysql/lib/libqfli_mysql_bridge.so"
+    dependencies = context.command(["ldd", bundle / bridge], "linux-bridge-dependencies", env=env)
+    if "not found" in dependencies:
+        raise RuntimeError("Packaged Linux bridge has unresolved dependencies")
+    client_lines = [line for line in dependencies.splitlines() if "libmysqlclient" in line]
+    if not client_lines or not all(str(bundle / "qfli_mysql") in line for line in client_lines):
+        raise RuntimeError("Linux bridge resolves Oracle MySQL outside the application bundle")
+    checked.append(bridge)
+    for name in ("qfli_mysql/bin/mysqld", "qfli_mysql/bin/qfli_mysql_launcher"):
+        output = context.command(["ldd", bundle / name], "linux-dependencies-" + Path(name).name, env=env)
+        if "not found" in output:
+            raise RuntimeError(f"Packaged Linux executable has unresolved dependencies: {name}")
+        checked.append(name)
+    context.manifest["linuxDependencyInspectionPaths"] = checked
+    context.manifest["linuxDependencyInspectionCount"] = len(checked)
+    context.manifest["checksNotRun"].append("linux_full_bundle_dependency_closure")
+
+
+def inspect_desktop(context, bundle):
+    for name in desktop_required(context.platform):
+        required_file(bundle / name)
+    for name in ("data/flutter_assets", "qfli_mysql/lib/plugin"):
+        required_directory(bundle / name)
+    paths = [path for path in bundle.rglob("*") if path.is_file()]
+    inspect_assets(context, [p.relative_to(bundle).as_posix() for p in paths], lambda name: (bundle / name).read_bytes())
+    if context.platform == "windows":
+        for name in ("qfli_sql.exe", "flutter_windows.dll", "qfli_sqlite.dll", "qfli_mysql/bin/mysqld.exe", "qfli_mysql/bin/qfli_mysql_launcher.exe", "qfli_mysql/bin/qfli_mysql_bridge.dll", "qfli_mysql/bin/libmysql.dll"):
+            inspect_pe(bundle / name)
+        mysqld = bundle / "qfli_mysql/bin/mysqld.exe"
+        env = os.environ.copy()
+    else:
+        for name in ("qfli_sql", "lib/libflutter_linux_gtk.so", "lib/libapp.so", "lib/libqfli_sqlite.so", "qfli_mysql/bin/mysqld", "qfli_mysql/bin/qfli_mysql_launcher", "qfli_mysql/lib/libqfli_mysql_bridge.so"):
+            inspect_elf((bundle / name).read_bytes(), "x64")
+        for name in ("qfli_sql", "qfli_mysql/bin/mysqld", "qfli_mysql/bin/qfli_mysql_launcher"):
+            if not os.access(bundle / name, os.X_OK):
+                raise RuntimeError(f"Packaged executable has no executable mode: {name}")
+        mysqld = bundle / "qfli_mysql/bin/mysqld"
+        env = os.environ.copy()
+        env["LD_LIBRARY_PATH"] = str(bundle / "qfli_mysql/lib") + os.pathsep + str(bundle / "qfli_mysql/lib/private")
+        inspect_linux_dependencies(context, bundle, env)
+    output = context.command([mysqld, "--no-defaults", "--version"], "packaged-mysql-version", env=env)
+    if not re.search(r"\b8\.4\.6\b", output):
+        raise RuntimeError("Packaged Oracle mysqld does not report 8.4.6")
+    context.manifest["checksRun"].append("packaged_mysqld_version_8.4.6")
+
+
+def windows_installer(context, bundle, destination, version):
+    iscc = shutil.which("ISCC.exe") or shutil.which("iscc")
+    if not iscc:
+        candidates = [Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Inno Setup 6/ISCC.exe"]
+        iscc = next((str(p) for p in candidates if p.is_file()), None)
+    if not iscc:
+        raise RuntimeError("Inno Setup 6 ISCC.exe is required; a ZIP is not an installer")
+    # The installer embeds the complete inspected bundle, preserves user data,
+    # creates Start Menu entries, and provides the native uninstall registration.
+    destination = Path(destination)
+    script = context.work / "QFLISQLab.iss"
+    quote = lambda value: str(value).replace('"', '""')
+    script.write_text(
+        '[Setup]\nAppId={{DDE01E68-1388-489F-9A3C-835DDF4AC048}\n'
+        f'AppName=QFLISQLab\nAppVersion={version}\nAppPublisher=QFLIStudio\n'
+        'DefaultDirName={localappdata}\\Programs\\QFLISQLab\nPrivilegesRequired=lowest\n'
+        'ArchitecturesAllowed=x64compatible\nArchitecturesInstallIn64BitMode=x64compatible\n'
+        'UninstallDisplayIcon={app}\\qfli_sql.exe\nDefaultGroupName=QFLISQLab\n'
+        f'OutputDir={quote(destination.parent)}\nOutputBaseFilename={destination.stem}\n'
+        'Compression=lzma2\nSolidCompression=yes\nWizardStyle=modern\n'
+        f'LicenseFile={quote(ROOT / "LICENSE")}\n[Files]\n'
+        f'Source: "{quote(bundle)}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs\n'
+        '[Icons]\nName: "{group}\\QFLISQLab"; Filename: "{app}\\qfli_sql.exe"\n'
+        '[Run]\nFilename: "{app}\\qfli_sql.exe"; Description: "Launch QFLISQLab"; Flags: nowait postinstall skipifsilent\n', encoding="utf-8")
+    context.command([iscc, script], "windows-installer")
+    required_file(destination)
+    # A 64-bit target installer may legitimately use a 32-bit setup bootstrap.
+    if destination.read_bytes()[:2] != b"MZ":
+        raise RuntimeError("Inno Setup did not create a PE installer")
+    context.manifest["prerequisites"] = ["Microsoft Visual C++ 2015-2022 x64 runtime", "Windows x64"]
+    context.manifest["checksRun"].append("inno_setup_compilation_of_complete_inspected_bundle")
+    context.manifest["checksNotRun"].append("Windows_installer_execution_and_SmartScreen_acceptance")
+
+
+def linux_installer(context, bundle, destination, version, build_number):
+    root = context.work / "deb-root"
+    if root.exists():
+        raise RuntimeError("Debian packaging requires a fresh staging root")
+    app = root / "opt/qflisqlab"
+    shutil.copytree(bundle, app, symlinks=True)
+    (root / "DEBIAN").mkdir()
+    (root / "DEBIAN/control").write_text(
+        f"Package: qflisqlab\nVersion: {version}-{build_number}\nSection: devel\nPriority: optional\nArchitecture: amd64\n"
+        "Maintainer: QFLIStudio <noreply@qfli.studio>\n"
+        "Depends: libc6 (>= 2.39), libgtk-3-0t64, libstdc++6, libgcc-s1, libnuma1, zlib1g\n"
+        "Description: QFLISQLab offline SQL workbench\n Includes Oracle MySQL 8.4.6 and SQLite. Unsigned CI installer.\n", encoding="utf-8")
+    (root / "usr/bin").mkdir(parents=True)
+    launcher = root / "usr/bin/qflisqlab"
+    launcher.write_text('#!/bin/sh\nexec /opt/qflisqlab/qfli_sql "$@"\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    applications = root / "usr/share/applications"
+    applications.mkdir(parents=True)
+    (applications / "qflisqlab.desktop").write_text("[Desktop Entry]\nType=Application\nName=QFLISQLab\nExec=qflisqlab\nIcon=qflisqlab\nTerminal=false\nCategories=Development;Database;\n", encoding="utf-8")
+    icons = root / "usr/share/icons/hicolor/512x512/apps"
+    icons.mkdir(parents=True)
+    shutil.copy2(ROOT / "assets/app_icon.png", icons / "qflisqlab.png")
+    docs = root / "usr/share/doc/qflisqlab"
+    docs.mkdir(parents=True)
+    shutil.copy2(ROOT / "LICENSE", docs / "copyright")
+    context.command(["dpkg-deb", "--root-owner-group", "--build", root, destination], "linux-deb-build")
+    context.command(["dpkg-deb", "--info", destination], "linux-deb-info")
+    extracted = context.work / "deb-roundtrip"
+    context.command(["dpkg-deb", "--extract", destination, extracted], "linux-deb-extract")
+    verify_tree(bundle, extracted / "opt/qflisqlab")
+    required_file(extracted / "usr/share/applications/qflisqlab.desktop")
+    if not os.access(extracted / "usr/bin/qflisqlab", os.X_OK):
+        raise RuntimeError("Debian launcher is not executable")
+    context.manifest["prerequisites"] = ["Ubuntu 24.04 amd64 or compatible glibc 2.39/GTK3 t64 host", "dependencies declared in DEBIAN/control"]
+    context.manifest["checksRun"].append("debian_archive_extraction_and_complete_bundle_roundtrip")
+
+
+def verify_tree(source, destination):
+    source, destination = Path(source), Path(destination)
+    paths = [p for p in source.rglob("*") if p.is_file() or p.is_symlink()]
+    for path in paths:
+        target = destination / path.relative_to(source)
+        if path.is_symlink():
+            if not target.is_symlink() or os.readlink(path) != os.readlink(target):
+                raise RuntimeError(f"Packaged symlink changed: {path.relative_to(source)}")
+        elif not target.is_file() or digest(path) != digest(target):
+            raise RuntimeError(f"Packaged file differs: {path.relative_to(source)}")
+        elif os.name != "nt" and (path.stat().st_mode & 0o111) != (target.stat().st_mode & 0o111):
+            raise RuntimeError(f"Packaged executable mode changed: {path.relative_to(source)}")
+    expected = {p.relative_to(source).as_posix() for p in paths}
+    actual = {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file() or p.is_symlink()}
+    if expected != actual:
+        raise RuntimeError("Packaged bundle has extra or missing files")
+
+
+def inspect_apple(context):
+    architecture = "x86_64" if context.arch == "x64" else "arm64"
+    if context.platform == "ios":
+        source = ROOT / "build/ios/archive/Runner.xcarchive"
+        app = source / "Products/Applications/Runner.app"
+        info = plistlib.loads(required_file(app / "Info.plist").read_bytes())
+        executable = required_file(app / info["CFBundleExecutable"])
+        context.command(["lipo", executable, "-verify_arch", "arm64"], "ios-architecture")
+        symbols = context.command(["nm", "-g", executable], "ios-sqlite-symbols")
+        if not re.search(r"\b_qfli_sql_execute\b", symbols):
+            raise RuntimeError("iOS application has no linked SQLite bridge export")
+        if any(app.rglob("embedded.mobileprovision")):
+            raise RuntimeError("Unsigned iOS package unexpectedly contains a provisioning profile")
+        context.command(["xcrun", "vtool", "-show-build", executable], "ios-minimum-os")
+    else:
+        source = ROOT / "build/macos/Build/Products/Release/QFLISQLab.app"
+        app = source
+        info = plistlib.loads(required_file(app / "Contents/Info.plist").read_bytes())
+        executable = required_file(app / "Contents/MacOS" / info["CFBundleExecutable"])
+        helper = app / f"Contents/Helpers/QfliMySql-{context.arch}.app"
+        for path in (executable, helper / "Contents/MacOS/mysqld", helper / "Contents/MacOS/qfli_mysql_launcher", helper / "Contents/Frameworks/libqfli_mysql_bridge.dylib"):
+            context.command(["lipo", required_file(path), "-verify_arch", architecture], "macos-arch-" + path.name)
+        required_file(app / "Contents/Resources/qfli-mysql-runtime.json")
+        context.command(["codesign", "--verify", "--deep", "--strict", app], "macos-signature")
+        actual_minimum = info.get("LSMinimumSystemVersion")
+        if actual_minimum != context.manifest["macos"]["appliedDeploymentTarget"]:
+            raise RuntimeError("Packaged macOS minimum version differs from the recorded deployment target")
+    paths = [p for p in app.rglob("*") if p.is_file()]
+    inspect_assets(context, [p.relative_to(app).as_posix() for p in paths], lambda name: (app / name).read_bytes())
+    return source
+
+
+def macos_installer(context, app, destination):
+    staging = context.work / "dmg-root"
+    staging.mkdir()
+    copied = staging / app.name
+    shutil.copytree(app, copied, symlinks=True)
+    (staging / "Applications").symlink_to("/Applications")
+    (staging / "INSTALLATION.txt").write_text("Drag QFLISQLab.app to Applications. This CI application is ad hoc signed, not notarized. Gatekeeper approval may be required. Do not disable platform security globally.\n", encoding="utf-8")
+    context.command(["hdiutil", "create", "-volname", "QFLISQLab", "-srcfolder", staging, "-ov", "-format", "UDZO", destination], "macos-dmg-create")
+    context.command(["hdiutil", "verify", destination], "macos-dmg-verify")
+    mount = context.work / "dmg-mount"
+    mount.mkdir()
+    context.command(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, destination], "macos-dmg-attach")
+    try:
+        verify_tree(app, mount / app.name)
+        context.command(["codesign", "--verify", "--deep", "--strict", mount / app.name], "macos-dmg-signature")
+        if not (mount / "Applications").is_symlink():
+            raise RuntimeError("DMG has no Applications install shortcut")
+    finally:
+        context.command(["hdiutil", "detach", mount], "macos-dmg-detach")
+    context.manifest["checksRun"].append("dmg_readonly_mount_complete_bundle_and_signature_roundtrip")
+    context.manifest["checksNotRun"].append("macOS_notarization_and_Gatekeeper_acceptance")
+
+
+def inspect(context):
+    if not context.manifest.get("built"):
+        raise RuntimeError("Inspection requires a completed application build")
+    if (context.output / "packages").exists():
+        raise RuntimeError("Refusing to replace previous application packages")
+    version, build_number = version_from_pubspec((ROOT / "pubspec.yaml").read_text(encoding="utf-8"))
+    context.manifest["version"] = version + "+" + build_number
+    temporary = context.work / "inspected-packages"
+    if temporary.exists():
+        shutil.rmtree(temporary)
+    temporary.mkdir()
+    base = f"QFLISQLab-{version}-{context.platform}-{context.arch}"
+    if context.platform in ("android", "ohos"):
+        source = inspect_mobile(context)
+        suffix = "-unsigned" if context.platform == "ohos" else ""
+        shutil.copy2(source, temporary / (base + suffix + PACKAGE_SUFFIXES[context.platform]))
+    elif context.platform == "ios":
+        source = inspect_apple(context)
+        destination = temporary / (base + "-unsigned.xcarchive.zip")
+        context.command(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", source, destination], "ios-archive-package")
+        roundtrip = context.work / "ios-roundtrip"
+        context.command(["ditto", "-x", "-k", destination, roundtrip], "ios-archive-extract")
+        verify_tree(source, roundtrip / source.name)
+    elif context.platform == "macos":
+        macos_installer(context, inspect_apple(context), temporary / (base + ".dmg"))
+    else:
+        bundle = ROOT / ("build/windows/x64/runner/Release" if context.platform == "windows" else "build/linux/x64/release/bundle")
+        inspect_desktop(context, bundle)
+        if context.platform == "windows":
+            windows_installer(context, bundle, temporary / (base + "-setup.exe"), version)
+        else:
+            linux_installer(context, bundle, temporary / (base + ".deb"), version, build_number)
+    for name, expected in context.manifest.get("protectedSources", {}).items():
+        if digest(ROOT / name) != expected:
+            raise RuntimeError(f"Inspection detected a changed Xcode project: {name}")
+    files = list(temporary.iterdir())
+    if not files or any(not p.is_file() or p.stat().st_size == 0 for p in files):
+        raise RuntimeError("No real installer/application archive was produced")
+    (context.output / "packages").mkdir()
+    context.packages_owned = True
+    context.manifest["packages"] = []
+    for path in files:
+        target = context.output / "packages" / path.name
+        shutil.move(str(path), target)
+        context.manifest["packages"].append({"path": "packages/" + target.name, "size": target.stat().st_size, "sha256": digest(target)})
+    licenses = context.output / "licenses"
+    licenses.mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "LICENSE", licenses / "LICENSE")
+    context.manifest["checksRun"] += ["required_native_files_and_architecture", "source_bound_flutter_assets", "protected_xcode_projects_unchanged", "package_structure_inspection"]
+    context.manifest["inspectionComplete"] = True
+    context.save()
+
+
+def write_checksums(output):
+    output = Path(output)
+    files = [p for p in sorted(output.rglob("*")) if p.is_file() and p.name != "SHA256SUMS"]
+    (output / "SHA256SUMS").write_text("".join(f"{digest(path)}  {path.relative_to(output).as_posix()}\n" for path in files), encoding="utf-8", newline="\n")
+
+
+def cleanup_packages(context):
+    """Remove only package output owned by this run's manifest."""
+    packages = context.output / "packages"
+    owned = context.packages_owned or bool(context.manifest.get("inspectionComplete")) or bool(context.manifest.get("packages"))
+    if packages.exists() and owned:
+        shutil.rmtree(packages)
+    if owned:
+        (context.output / "SHA256SUMS").unlink(missing_ok=True)
+
+
+def finalize(context, job_status):
+    good = job_status == "success" and context.manifest.get("inspectionComplete") is True
+    try:
+        if good:
+            packages = context.manifest.get("packages", [])
+            if not packages:
+                raise RuntimeError("Successful finalization requires inspected application packages")
+            actual = {p.relative_to(context.output).as_posix() for p in (context.output / "packages").rglob("*") if p.is_file()}
+            if actual != {p["path"] for p in packages}:
+                raise RuntimeError("Package inventory changed after inspection")
+            for entry in packages:
+                path = required_file(context.output / entry["path"])
+                if path.stat().st_size != entry["size"] or digest(path) != entry["sha256"]:
+                    raise RuntimeError("Package changed after inspection")
+            for name, expected in context.manifest.get("protectedSources", {}).items():
+                if digest(ROOT / name) != expected:
+                    raise RuntimeError(f"Protected Xcode project changed: {name}")
+        else:
+            raise RuntimeError(f"Application package is incomplete (job={job_status}, inspection={context.manifest.get('inspectionComplete', False)})")
+    except Exception:
+        cleanup_packages(context)
+        context.manifest.update(status="failure", packages=[], applicationPackage=False)
+        context.save()
+        raise
+    context.manifest.update(status="success", applicationPackage=True, finalizedAt=datetime.now(timezone.utc).isoformat())
+    # Store only the public resolved lock, not environment variables or tokens.
+    shutil.copy2(context.lock_path, context.reports / "app_inputs.used.lock.json")
+    context.save()
+    write_checksums(context.output)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+            stream.write(f"### {context.artifact}\n\nInspected CI package, not device acceptance.\n\nSigning: `{SIGNING[context.platform]}`.\n\n")
+            if context.platform in ("ios", "ohos"):
+                stream.write("**Not installable until signed and provisioned with your own credentials.**\n\n")
+            for entry in context.manifest["packages"]:
+                stream.write(f"- `{entry['path']}` — SHA-256 `{entry['sha256']}`\n")
+            if context.platform == "macos":
+                stream.write(f"\nRequires macOS {context.manifest['macos']['appliedDeploymentTarget']} or later. Not notarized.\n")
+    return context.manifest
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("plan", "setup-flutter", "setup-ohos", "stage", "build", "inspect", "finalize"))
+    parser.add_argument("--platform", default=os.environ.get("QFLI_PLATFORM", "all"))
+    parser.add_argument("--arch", default=os.environ.get("QFLI_ARCH"))
+    parser.add_argument("--lock", type=Path, default=Path(os.environ.get("QFLI_APP_INPUTS_LOCK", ROOT / "tool/ci/app_inputs.lock.json")))
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--work-dir", type=Path)
+    parser.add_argument("--flutter-root", type=Path)
+    parser.add_argument("--job-status", default=os.environ.get("JOB_STATUS", "failure"))
+    args = parser.parse_args(argv)
+    if args.command == "plan":
+        return args
+    if not any(row["platform"] == args.platform and row["arch"] == args.arch for row in plan()["include"]):
+        parser.error("A supported --platform and --arch (or QFLI_PLATFORM/QFLI_ARCH) are required")
+    temporary = Path(os.environ.get("RUNNER_TEMP", ROOT / "build/ci-runner-required"))
+    args.output_dir = args.output_dir or ROOT / "build/app-artifacts" / f"app-{args.platform}-{args.arch}"
+    args.work_dir = args.work_dir or temporary / f"qfli-app-{args.platform}-{args.arch}"
+    args.flutter_root = args.flutter_root or Path(os.environ.get("QFLI_FLUTTER_ROOT", temporary / "qfli-flutter-oh"))
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.command == "plan":
+        matrix = plan(args.platform)
+        compact = json.dumps(matrix, separators=(",", ":"))
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+                stream.write("matrix=" + compact + "\n")
+        print(compact)
+        return 0
+    context = None
+    try:
+        require_runner()
+        context = Context(args)
+        operations = {"setup-flutter": setup_flutter, "setup-ohos": setup_ohos, "stage": stage, "build": build, "inspect": inspect}
+        if args.command == "finalize":
+            finalize(context, args.job_status)
+        else:
+            operations[args.command](context)
+        return 0
+    except Exception as error:
+        if context is not None:
+            cleanup_packages(context)
+            context.manifest.update(status="failure", failedCommand=args.command, error=redact(str(error)), applicationPackage=False, packages=[])
+            context.save()
+            (context.reports / (args.command + "-failure.log")).write_text(redact(traceback.format_exc()), encoding="utf-8")
+        print(redact(str(error)), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

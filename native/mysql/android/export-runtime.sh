@@ -9,6 +9,7 @@ OUTPUT="${QFLI_MYSQL_ANDROID_OUTPUT:?Set an empty runtime export directory}"
 case "$ABI" in
   x86_64) TRIPLE=x86_64-linux-android;;
   arm64-v8a) TRIPLE=aarch64-linux-android;;
+  armeabi-v7a) TRIPLE=arm-linux-androideabi;;
   *) exit 64;;
 esac
 test ! -e "$OUTPUT"

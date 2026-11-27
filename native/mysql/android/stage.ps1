@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('arm64-v8a','x86_64')][string]$Abi,
+    [Parameter(Mandatory)][ValidateSet('armeabi-v7a','arm64-v8a','x86_64')][string]$Abi,
     [Parameter(Mandatory)][string]$Runtime,
     [Parameter(Mandatory)][string]$ReadElf
 )
@@ -35,33 +35,59 @@ foreach ($file in Get-ChildItem -LiteralPath $Runtime -Recurse -File | Sort-Obje
     if ($nativeNames.ContainsKey($relative) -and -not $isElf) { throw "Oracle native input is not ELF: $relative" }
     if ($isElf) {
         if (-not $nativeNames.ContainsKey($relative)) { throw "Unexpected Android Oracle native file: $relative" }
-        $expected = if ($Abi -eq 'x86_64') { 62 } else { 183 }
-        if ($bytes[4] -ne 2 -or $bytes[5] -ne 1 -or [BitConverter]::ToUInt16($bytes,18) -ne $expected -or [BitConverter]::ToUInt16($bytes,16) -ne 3) {
-            throw "Oracle native input must be a matching ELF64 PIE/shared object: $relative"
+        $expected = switch ($Abi) {
+            'armeabi-v7a' { 40 }
+            'arm64-v8a' { 183 }
+            'x86_64' { 62 }
         }
-        $table = [BitConverter]::ToUInt64($bytes,32)
-        $size = [BitConverter]::ToUInt16($bytes,54)
-        $count = [BitConverter]::ToUInt16($bytes,56)
+        $expectedInterpreter = if ($Abi -eq 'armeabi-v7a') { '/system/bin/linker' } else { '/system/bin/linker64' }
+        if ($bytes[4] -ne $(if ($Abi -eq 'armeabi-v7a') { 1 } else { 2 }) -or $bytes[5] -ne 1 -or [BitConverter]::ToUInt16($bytes,18) -ne $expected -or [BitConverter]::ToUInt16($bytes,16) -ne 3) {
+            throw "Oracle native input must be a matching Android PIE/shared object: $relative"
+        }
+        $is64 = $bytes[4] -eq 2
+        if ($is64) {
+            $table = [BitConverter]::ToUInt64($bytes,32)
+            $size = [BitConverter]::ToUInt16($bytes,54)
+            $count = [BitConverter]::ToUInt16($bytes,56)
+            $offsetAt = 8
+            $addressAt = 16
+            $fileSizeAt = 32
+            $alignmentAt = 48
+        } else {
+            $table = [BitConverter]::ToUInt32($bytes,28)
+            $size = [BitConverter]::ToUInt16($bytes,42)
+            $count = [BitConverter]::ToUInt16($bytes,44)
+            $offsetAt = 4
+            $addressAt = 8
+            $fileSizeAt = 16
+            $alignmentAt = 28
+        }
+        if ($count -eq 0 -or $size -lt $(if ($is64) { 56 } else { 32 }) -or $table + $size * $count -gt $bytes.Length) {
+            throw "Invalid Android program table: $relative"
+        }
         $hasInterpreter = $false
+        $loadCount = 0
         for ($index = 0; $index -lt $count; $index++) {
             $entry = [int]($table + $index * $size)
             $type = [BitConverter]::ToUInt32($bytes,$entry)
             if ($type -eq 3) {
                 $hasInterpreter = $true
-                $start = [int][BitConverter]::ToUInt64($bytes,$entry + 8)
-                $length = [int][BitConverter]::ToUInt64($bytes,$entry + 32)
-                if ([Text.Encoding]::ASCII.GetString($bytes,$start,$length).TrimEnd([char]0) -ne '/system/bin/linker64') {
+                $start = if ($is64) { [int][BitConverter]::ToUInt64($bytes,$entry + $offsetAt) } else { [int][BitConverter]::ToUInt32($bytes,$entry + $offsetAt) }
+                $length = if ($is64) { [int][BitConverter]::ToUInt64($bytes,$entry + $fileSizeAt) } else { [int][BitConverter]::ToUInt32($bytes,$entry + $fileSizeAt) }
+                if ($start + $length -gt $bytes.Length -or [Text.Encoding]::ASCII.GetString($bytes,$start,$length).TrimEnd([char]0) -ne $expectedInterpreter) {
                     throw "Oracle input has a non-Android interpreter: $relative"
                 }
             }
             if ($type -ne 1) { continue }
-            $alignment = [BitConverter]::ToUInt64($bytes,$entry + 48)
-            $offset = [BitConverter]::ToUInt64($bytes,$entry + 8)
-            $address = [BitConverter]::ToUInt64($bytes,$entry + 16)
+            $loadCount++
+            $alignment = if ($is64) { [BitConverter]::ToUInt64($bytes,$entry + $alignmentAt) } else { [BitConverter]::ToUInt32($bytes,$entry + $alignmentAt) }
+            $offset = if ($is64) { [BitConverter]::ToUInt64($bytes,$entry + $offsetAt) } else { [BitConverter]::ToUInt32($bytes,$entry + $offsetAt) }
+            $address = if ($is64) { [BitConverter]::ToUInt64($bytes,$entry + $addressAt) } else { [BitConverter]::ToUInt32($bytes,$entry + $addressAt) }
             if ($alignment -lt 16384 -or $offset % 16384 -ne $address % 16384) {
                 throw "Oracle input lacks 16 KiB LOAD compatibility: $relative"
             }
         }
+        if ($loadCount -eq 0) { throw "Oracle native input lacks LOAD segments: $relative" }
         if ($relative.StartsWith('bin/') -and -not $hasInterpreter) { throw "Oracle executable lacks Android interpreter: $relative" }
         $dynamic = (& $ReadElf --dynamic $file.FullName 2>&1) -join "`n"
         if ($LASTEXITCODE -ne 0) { throw "Cannot inspect ELF dependencies: $relative" }

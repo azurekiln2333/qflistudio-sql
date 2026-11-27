@@ -4,7 +4,7 @@ set -euo pipefail
 # Build one real Oracle MySQL Android runtime and the project SQLite library.
 # The workflow supplies a fresh work directory and verified source archives.
 
-ABI="${QFLI_ANDROID_ABI:?set QFLI_ANDROID_ABI to arm64-v8a or x86_64}"
+ABI="${QFLI_ANDROID_ABI:?set QFLI_ANDROID_ABI to armeabi-v7a, arm64-v8a or x86_64}"
 WORK="${QFLI_MYSQL_ANDROID_WORK:?set QFLI_MYSQL_ANDROID_WORK}"
 NDK="${QFLI_ANDROID_NDK:?set QFLI_ANDROID_NDK}"
 MYSQL_ARCHIVE="${QFLI_MYSQL_ARCHIVE:?set QFLI_MYSQL_ARCHIVE}"
@@ -14,7 +14,7 @@ JOBS="${QFLI_BUILD_JOBS:-1}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 case "$ABI" in
-  arm64-v8a|x86_64) ;;
+  armeabi-v7a|arm64-v8a|x86_64) ;;
   *) echo "Unsupported Android ABI: $ABI" >&2; exit 64 ;;
 esac
 

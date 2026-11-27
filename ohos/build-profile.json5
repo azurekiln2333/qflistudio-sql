@@ -1,37 +1,9 @@
 {
   "app": {
-    "signingConfigs": [
-      {
-        "name": "default",
-        "type": "HarmonyOS",
-        "material": {
-          "certpath": "C:\\Users\\lichengyu\\.ohos\\config\\default_ohos_pxlgjI975CNVmO2QumNYrvK1ZT1_yiRs7uJSYBnK1EY=.cer",
-          "keyAlias": "debugKey",
-          "keyPassword": "0000001AA932F8152BDC6B81CACC4C71647671DBB290B0EB250F40D216C457C43497AD436C9E9B2FE6F8",
-          "profile": "C:\\Users\\lichengyu\\.ohos\\config\\default_ohos_pxlgjI975CNVmO2QumNYrvK1ZT1_yiRs7uJSYBnK1EY=.p7b",
-          "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\lichengyu\\.ohos\\config\\default_ohos_pxlgjI975CNVmO2QumNYrvK1ZT1_yiRs7uJSYBnK1EY=.p12",
-          "storePassword": "0000001A4DF1FBB6020084B6158CB33F23FAC356C1F76F161C6EF3A5F36BDD530EFEE3381496B44F2C43"
-        }
-      },
-      {
-        "name": "releaseKey",
-        "type": "HarmonyOS",
-        "material": {
-          "certpath": "D:/Keystore/suanxiwanjie_release.cer",
-          "keyAlias": "suanxiwanjie",
-          "keyPassword": "00000020C0D3BCBDD2E6A5BAA323D2F624F0C4D76F8BC80520480F3333FC886AB327BDE046FEFFD457C26B02CC3F76DD",
-          "profile": "D:/Keystore/Profile/sqlabRelease.p7b",
-          "signAlg": "SHA256withECDSA",
-          "storeFile": "D:/Keystore/suanxiwanjie.p12",
-          "storePassword": "000000206059335086B7DDEE511182464D36CB6DD241E9A4E84301472FFAF9864C7F2BEFF5906BC1F1557AD1F6EB5172"
-        }
-      }
-    ],
+    "signingConfigs": [],
     "products": [
       {
         "name": "default",
-        "signingConfig": "releaseKey",
         "compatibleSdkVersion": "5.1.0(18)",
         "runtimeOS": "HarmonyOS",
         "targetSdkVersion": "6.1.1(24)"

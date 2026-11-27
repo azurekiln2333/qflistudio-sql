@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -95,6 +96,120 @@ class ResolverTests(unittest.TestCase):
         with patch.object(resolver, "github_json", return_value=run), patch.object(resolver, "github_pages", side_effect=[[job], [artifact]]):
             with self.assertRaisesRegex(resolver.ResolutionError, "commit mismatch"):
                 resolver.resolve_native(lock, 1, "available")
+
+
+@unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "CI-only provenance tests")
+class CurrentApplicationProvenanceTests(unittest.TestCase):
+    def fixture(self, event_name="pull_request"):
+        head, source = "a" * 40, "c" * 40
+        if event_name != "pull_request":
+            source = head
+        repository = "azurekiln2333/qflistudio-sql"
+        name = "native-android-arm64-v8a"
+        lock = {"nativeArtifacts": {"repository": repository, "runId": 1, "artifacts": {name: {"id": None}}}}
+        run = {"id": 1, "run_attempt": 2, "status": "in_progress", "conclusion": None,
+               "path": ".github/workflows/app-build.yml", "head_sha": head, "event": event_name,
+               "repository": {"full_name": repository}, "html_url": "https://github.com/fixture/actions/runs/1"}
+        job = {"id": 100, "run_id": 1, "run_attempt": 2, "status": "completed", "conclusion": "success",
+               "name": "Fresh native inputs / Android native (arm64-v8a)", "labels": ["ubuntu-24.04"],
+               "runner_name": "GitHub Actions 1", "started_at": "2026-11-27T01:00:00Z", "completed_at": "2026-11-27T01:10:00Z"}
+        artifact = {"id": 200, "name": name, "size_in_bytes": 50, "digest": "sha256:" + "b" * 64,
+                    "created_at": "2026-11-27T01:09:00Z", "expires_at": "2099-01-01T00:00:00Z",
+                    "expired": False, "workflow_run": {"id": 1, "head_sha": head}}
+        event = {"repository": {"full_name": repository}, "after": source,
+                 "pull_request": {"head": {"sha": head}, "merge_commit_sha": source}}
+        environment = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ID": "1",
+                       "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY": repository, "GITHUB_SHA": source,
+                       "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": "event.json"}
+        return lock, run, job, artifact, event, environment
+
+    def resolve(self, fixture, *, checkout=None, duplicate=False):
+        lock, run, job, artifact, event, environment = fixture
+        artifacts = [artifact, copy.deepcopy(artifact)] if duplicate else [artifact]
+        with patch.dict(os.environ, environment, clear=True), patch.object(resolver, "github_json", return_value=run), \
+                patch.object(resolver, "github_pages", side_effect=[[job], artifacts]), \
+                patch.object(resolver.Path, "read_text", return_value=json.dumps(event)), \
+                patch.object(resolver.subprocess, "check_output", return_value=checkout or environment["GITHUB_SHA"]):
+            return resolver.resolve_native(lock, 1, "android", allow_current_run=True)
+
+    def test_pr_merge_source_and_api_head_are_distinct_and_bound(self):
+        fixture = self.fixture()
+        report = self.resolve(fixture)
+        entry = fixture[0]["nativeArtifacts"]["artifacts"]["native-android-arm64-v8a"]
+        self.assertNotEqual(entry["sourceSha"], entry["headSha"])
+        self.assertEqual(entry["sourceSha"], fixture[-1]["GITHUB_SHA"])
+        self.assertEqual(entry["headSha"], fixture[1]["head_sha"])
+        self.assertEqual(entry["runAttempt"], 2)
+        self.assertEqual(report["sourceSha"], entry["sourceSha"])
+
+    def test_push_and_dispatch_bind_api_head_to_checkout(self):
+        for event_name in ("push", "workflow_dispatch"):
+            with self.subTest(event=event_name):
+                fixture = self.fixture(event_name)
+                self.assertEqual(self.resolve(fixture)["sourceSha"], fixture[1]["head_sha"])
+
+    def test_pr_event_head_or_merge_tampering_is_rejected(self):
+        for part in ("head", "merge"):
+            fixture = self.fixture()
+            if part == "head":
+                fixture[4]["pull_request"]["head"]["sha"] = "d" * 40
+            else:
+                fixture[4]["pull_request"]["merge_commit_sha"] = "d" * 40
+            with self.subTest(part=part), self.assertRaisesRegex(resolver.ResolutionError, "merge revision"):
+                self.resolve(fixture)
+
+    def test_event_repository_and_workflow_path_are_not_interchangeable(self):
+        for part in ("event_repository", "api_repository", "workflow_path"):
+            fixture = self.fixture()
+            if part == "event_repository":
+                fixture[4]["repository"]["full_name"] = "other/repo"
+            elif part == "api_repository":
+                fixture[1]["repository"]["full_name"] = "other/repo"
+            else:
+                fixture[1]["path"] = ".github/workflows/unrelated.yml"
+            with self.subTest(part=part), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+
+    def test_actual_checkout_must_match_event_source(self):
+        with self.assertRaisesRegex(resolver.ResolutionError, "source checkout"):
+            self.resolve(self.fixture(), checkout="d" * 40)
+
+    def test_push_payload_after_must_match_checkout(self):
+        fixture = self.fixture("push")
+        fixture[4]["after"] = "d" * 40
+        with self.assertRaisesRegex(resolver.ResolutionError, "API head revision"):
+            self.resolve(fixture)
+
+    def test_previous_run_or_producer_attempt_is_rejected(self):
+        for index in (1, 2):
+            fixture = self.fixture()
+            fixture[index]["run_attempt"] = 1
+            with self.subTest(index=index), self.assertRaisesRegex(resolver.ResolutionError, "attempt"):
+                self.resolve(fixture)
+
+    def test_stale_retry_artifact_outside_producer_interval_is_rejected(self):
+        for created in ("2026-11-27T00:59:59Z", "2026-11-27T01:10:01Z", None):
+            fixture = self.fixture()
+            fixture[3]["created_at"] = created
+            with self.subTest(created=created), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+
+    def test_incomplete_or_self_hosted_producer_is_rejected(self):
+        for part in ("status", "labels", "run_id"):
+            fixture = self.fixture()
+            fixture[2][part] = {"status": "in_progress", "labels": ["self-hosted"], "run_id": 2}[part]
+            with self.subTest(part=part), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+
+    def test_artifact_run_identity_must_match(self):
+        fixture = self.fixture()
+        fixture[3]["workflow_run"]["id"] = 2
+        with self.assertRaisesRegex(resolver.ResolutionError, "run identity"):
+            self.resolve(fixture)
+
+    def test_duplicate_live_artifact_names_fail_closed(self):
+        with self.assertRaisesRegex(resolver.ResolutionError, "duplicate"):
+            self.resolve(self.fixture(), duplicate=True)
 
 
 if __name__ == "__main__":

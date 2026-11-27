@@ -64,11 +64,15 @@ if (!hasIntegrationTestDefine && !hasIntegrationTestSwitch &&
 val isIntegrationTest = hasIntegrationTestSwitch ||
     hasIntegrationTestDefine ||
     hasIntegrationTarget
-val mysqlAbiMapping = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+val mysqlAbiMapping = mapOf(
+    "android-arm" to "armeabi-v7a",
+    "android-arm64" to "arm64-v8a",
+    "android-x64" to "x86_64",
+)
 val mysqlPlatforms = (project.findProperty("target-platform") as? String)
     ?.split(",") ?: mysqlAbiMapping.keys.toList()
 val mysqlAbis = mysqlPlatforms.map { target ->
-    mysqlAbiMapping[target] ?: throw GradleException("Oracle Android supports only android-arm64 and android-x64")
+    mysqlAbiMapping[target] ?: throw GradleException("Oracle Android supports only android-arm, android-arm64 and android-x64")
 }
 
 android {
@@ -131,7 +135,7 @@ android {
 val checkAndroidMySql by tasks.registering {
     doLast {
         check(mysqlPlatforms.isNotEmpty()) {
-            "Oracle Android supports only android-arm64 and android-x64"
+            "Oracle Android supports only android-arm, android-arm64 and android-x64"
         }
         val base = rootProject.file("../native/build/mysql-android")
         for (abi in mysqlAbis) {

@@ -8,6 +8,7 @@ API=28
 case "$ABI" in
   x86_64) TRIPLE=x86_64-linux-android; CONFIG=linux-x86_64;;
   arm64-v8a) TRIPLE=aarch64-linux-android; CONFIG=linux-aarch64;;
+  armeabi-v7a) TRIPLE=armv7a-linux-androideabi; CONFIG=linux-armv4;;
   *) printf 'Unsupported Oracle ABI: %s\n' "$ABI" >&2; exit 1;;
 esac
 ARCHIVE="${QFLI_OPENSSL_ARCHIVE:?Set the verified OpenSSL 3.5.3 archive}"

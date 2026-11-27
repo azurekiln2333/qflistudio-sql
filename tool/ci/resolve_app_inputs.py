@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -107,6 +108,57 @@ def resolve_archive(name: str, entry: dict) -> dict:
     return {"name": name, "url": url, "size": size, "sha256": sha256.hexdigest(), "trustAnchor": "locked SHA-256" if expected_sha else "locked upstream size and MD5 (bootstrap only)", "releaseAsset": anchor}
 
 
+def current_app_source(run: dict, repository: str, run_id: int) -> tuple[str, int]:
+    """Authenticate API head identity separately from the built event checkout."""
+    require_hosted_runner()
+    source = os.environ.get("GITHUB_SHA", "")
+    attempt_text = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    workflow_path = str(run.get("path", "")).split("@", 1)[0]
+    if (workflow_path != ".github/workflows/app-build.yml"
+            or str(run_id) != os.environ.get("GITHUB_RUN_ID") or run.get("id") != run_id
+            or repository.lower() != os.environ.get("GITHUB_REPOSITORY", "").lower()
+            or run.get("repository", {}).get("full_name", "").lower() != repository.lower()
+            or not re.fullmatch(r"[0-9a-f]{40}", source)
+            or not re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha", "")))
+            or not re.fullmatch(r"[1-9][0-9]*", attempt_text)
+            or run.get("run_attempt") != int(attempt_text)
+            or run.get("status") not in {"in_progress", "completed"}):
+        raise ResolutionError("Current application run/repository/revision/attempt identity mismatch.")
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if run.get("event") != event_name:
+        raise ResolutionError("Current application API event differs from the runner event.")
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    except (KeyError, OSError, ValueError) as error:
+        raise ResolutionError("Cannot authenticate the application event payload.") from error
+    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+        raise ResolutionError("Application event repository mismatch.")
+    if event_name == "pull_request":
+        pull_request = event.get("pull_request", {})
+        if (pull_request.get("head", {}).get("sha") != run["head_sha"]
+                or pull_request.get("merge_commit_sha") != source):
+            raise ResolutionError("Pull request API head and built merge revision mismatch.")
+    elif event_name in {"push", "workflow_dispatch"}:
+        if run["head_sha"] != source or event_name == "push" and event.get("after") != source:
+            raise ResolutionError("Application event checkout and API head revision mismatch.")
+    else:
+        raise ResolutionError("Unsupported current application workflow event.")
+    checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2], text=True).strip()
+    if checkout != source:
+        raise ResolutionError("Application source checkout differs from its event revision.")
+    return source, int(attempt_text)
+
+
+def parse_timestamp(value: object) -> dt.datetime:
+    try:
+        result = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if result.tzinfo is None:
+            raise ValueError("Missing timezone")
+        return result
+    except ValueError as error:
+        raise ResolutionError("Missing or invalid native artifact/producer timestamp.") from error
+
+
 def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool = False) -> dict:
     native = lock["nativeArtifacts"]
     repository = native["repository"]
@@ -115,14 +167,18 @@ def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool
     run = github_json(f"repos/{repository}/actions/runs/{run_id}")
     workflow_path = str(run["path"]).split("@")[0]
     native_workflow = workflow_path == ".github/workflows/native-build.yml" or workflow_path.endswith("/.github/workflows/native-build.yml")
-    current_run = (allow_current_run and str(run_id) == os.environ.get("GITHUB_RUN_ID")
-                   and repository == os.environ.get("GITHUB_REPOSITORY")
-                   and run["head_sha"] == os.environ.get("GITHUB_SHA"))
+    source_sha, run_attempt = run["head_sha"], None
+    if allow_current_run:
+        source_sha, run_attempt = current_app_source(run, repository, run_id)
+    current_run = allow_current_run
     if not ((run["status"] == "completed" and native_workflow) or current_run):
         raise ResolutionError("Use a completed native-build.yml run, or this authenticated run after its native jobs finish.")
     jobs = github_pages(f"repos/{repository}/actions/runs/{run_id}/jobs", "jobs")
     artifacts = github_pages(f"repos/{repository}/actions/runs/{run_id}/artifacts", "artifacts")
-    by_name = {a["name"]: a for a in artifacts if not a.get("expired")}
+    available = [a for a in artifacts if not a.get("expired")]
+    by_name = {a["name"]: a for a in available}
+    if len(by_name) != len(available):
+        raise ResolutionError("Ambiguous duplicate native artifacts; start a fresh run.")
     records = {}
     missing = []
     for name in native["artifacts"]:
@@ -139,13 +195,26 @@ def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool
         producers = [j for j in jobs if (j["name"] == producer_name or j["name"].endswith(" / " + producer_name)) and j["conclusion"] == "success"]
         if len(producers) != 1 or "self-hosted" in producers[0].get("labels", []) or not producers[0].get("runner_name", "").startswith("GitHub Actions"):
             raise ResolutionError(f"{name}: successful GitHub-hosted producer job not found.")
+        producer = producers[0]
+        if current_run:
+            if (producer.get("status") != "completed" or producer.get("run_id") != run_id
+                    or producer.get("run_attempt") != run_attempt
+                    or producer.get("name") != "Fresh native inputs / " + producer_name):
+                raise ResolutionError(f"{name}: producer belongs to another run or attempt, or is incomplete.")
+            created = parse_timestamp(artifact.get("created_at"))
+            if not parse_timestamp(producer.get("started_at")) <= created <= parse_timestamp(producer.get("completed_at")):
+                raise ResolutionError(f"{name}: artifact was not created within the selected producer attempt.")
+            if artifact.get("workflow_run", {}).get("id") != run_id:
+                raise ResolutionError(f"{name}: artifact run identity mismatch.")
         digest = str(artifact.get("digest") or "").removeprefix("sha256:")
         if not valid_sha(digest) or artifact.get("workflow_run", {}).get("head_sha") != run["head_sha"]:
             raise ResolutionError(f"{name}: missing digest or artifact/source commit mismatch.")
-        expires = dt.datetime.fromisoformat(artifact["expires_at"].replace("Z", "+00:00"))
+        expires = parse_timestamp(artifact["expires_at"])
         if expires <= dt.datetime.now(dt.timezone.utc):
             raise ResolutionError(f"{name}: expired; rerun Mobile native builds.")
-        entry = {"id": artifact["id"], "size": artifact["size_in_bytes"], "sha256": digest, "expiresAt": artifact["expires_at"], "headSha": run["head_sha"], "producerJobId": producers[0]["id"], "runId": run_id}
+        entry = {"id": artifact["id"], "size": artifact["size_in_bytes"], "sha256": digest, "expiresAt": artifact["expires_at"], "headSha": run["head_sha"], "producerJobId": producer["id"], "runId": run_id}
+        if current_run:
+            entry.update(sourceSha=source_sha, runAttempt=run_attempt)
         native["artifacts"][name] = entry
         records[name] = entry
     if missing and target not in {"available", "none"}:
@@ -153,7 +222,7 @@ def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool
     native["runId"] = run_id
     if records:
         native["expiresAt"] = min(a["expiresAt"] for a in records.values())
-    return {"repository": repository, "runId": run_id, "runUrl": run["html_url"], "headSha": run["head_sha"], "aggregateConclusion": run["conclusion"], "artifacts": records, "missing": missing, "validation": "individual producer success; no artifact downloads"}
+    return {"repository": repository, "runId": run_id, "runUrl": run["html_url"], "headSha": run["head_sha"], "sourceSha": source_sha, "runAttempt": run_attempt, "aggregateConclusion": run["conclusion"], "artifacts": records, "missing": missing, "validation": "individual producer success; no artifact downloads" + ("; authenticated event checkout and API head/attempt" if current_run else "")}
 
 
 def main() -> int:

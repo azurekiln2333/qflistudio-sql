@@ -15,7 +15,9 @@
   },
   "core": {
     "repository": "azurekiln2333/qflistudio-core",
-    "commit": "573d1b6eecf1c2b392ad753264a5a09f62f8335e"
+    "commit": "476a30acee21dc486ee2849dd8064a7be665e4d5",
+    "migrationFinal": false,
+    "migrationStatus": "tested_baseline_final_migration_pending"
   },
   "archives": {
     "mysql-source": {
@@ -32,19 +34,19 @@
       "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-macos15-arm64.tar.gz",
       "size": 166683072,
       "md5": "f297e6f92c9c2d8df7e6ee437639286a",
-      "sha256": null
+      "sha256": "56ac9150b9d8fc757a36a2661a1214f5b09e5352d0a220e7a6c302685a5fca10"
     },
     "mysql-macos-x64": {
       "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-macos15-x86_64.tar.gz",
       "size": 171124041,
       "md5": "e48f65c6d56e5b42efd1867d3097a58d",
-      "sha256": null
+      "sha256": "257d36d7ae26c4d1cc616dacf58cd1498c9b3b6dc592f90a63d7e7ecd83be844"
     },
     "mysql-linux-x64": {
       "url": "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.6-linux-glibc2.28-x86_64-minimal.tar.xz",
       "size": 66009936,
       "md5": "bd553c0fb9bc3e990a584d02be910f70",
-      "sha256": null
+      "sha256": "f284b17b9e038adbe77f0dd5fb11ed30262286b23a390b8b4e367abc3574c42e"
     }
   },
   "ohosTools": {
@@ -67,11 +69,44 @@
   "nativeArtifacts": {
     "repository": "azurekiln2333/qflistudio-sql",
     "runId": 43937691966,
-    "expiresAt": "2026-12-01",
+    "expiresAt": "2026-11-30T19:56:24Z",
     "artifacts": {
-      "native-android-arm64-v8a": {"id": null, "size": null, "sha256": null},
-      "native-android-x86_64": {"id": null, "size": null, "sha256": null},
-      "native-ohos-arm64": {"id": null, "size": null, "sha256": null}
+      "native-android-armeabi-v7a": {
+        "id": null,
+        "size": null,
+        "sha256": null,
+        "expiresAt": null,
+        "headSha": null,
+        "producerJobId": null,
+        "runId": null
+      },
+      "native-android-arm64-v8a": {
+        "id": 14263552429,
+        "size": 32407113,
+        "sha256": "eededcc8538f1dbb73e75eccf2c2d553660514926a7524cc6df311a541d5acfc",
+        "expiresAt": "2026-11-30T19:56:24Z",
+        "headSha": "5a83aea2ac85230f870d00b06ace2f34e10f8635",
+        "producerJobId": 133546525343,
+        "runId": 43937691966
+      },
+      "native-android-x86_64": {
+        "id": 14263699238,
+        "size": 32652998,
+        "sha256": "629ab1bfa4b430f8cbec168ecb2ca3cc54555685a4bda4009b738b7ef134512a",
+        "expiresAt": "2026-11-30T20:04:38Z",
+        "headSha": "5a83aea2ac85230f870d00b06ace2f34e10f8635",
+        "producerJobId": 133546525295,
+        "runId": 43937691966
+      },
+      "native-ohos-arm64": {
+        "id": 14263878450,
+        "size": 48668593,
+        "sha256": "1f78023c51866b193d323e98b86270ddda91037a0719e4fdbd04783297f643ee",
+        "expiresAt": "2026-11-30T20:05:24Z",
+        "headSha": "5a83aea2ac85230f870d00b06ace2f34e10f8635",
+        "producerJobId": 133546524864,
+        "runId": 43937691966
+      }
     }
   }
 }

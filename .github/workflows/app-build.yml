@@ -1,0 +1,281 @@
+name: Application packages
+
+on:
+  push:
+    branches: [main, 'ci/app-build-**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build (one platform retries without rebuilding the others)
+        type: choice
+        default: all
+        options: [all, android, ios, ohos, linux, windows, macos]
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: app-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      native_target: ${{ steps.native.outputs.target }}
+      resolver_target: ${{ steps.native.outputs.resolver_target }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Select platforms
+        id: plan
+        env:
+          # Empty on push events. The helper reads an empty value as "all".
+          PLATFORM: ${{ inputs.platform }}
+        run: python tool/ci/app_build.py plan --platform "$PLATFORM"
+      - name: Select native producers
+        id: native
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in
+            ''|all) target=all; resolver_target=all ;;
+            android|ohos) target="$PLATFORM"; resolver_target="$PLATFORM" ;;
+            ios) target=ios; resolver_target=none ;;
+            linux|windows|macos) target=none; resolver_target=none ;;
+            *) echo 'Unsupported application platform' >&2; exit 64 ;;
+          esac
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "resolver_target=$resolver_target" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: Fresh native inputs
+    needs: plan
+    if: needs.plan.outputs.native_target != 'none'
+    uses: ./.github/workflows/native-build.yml
+    with:
+      target: ${{ needs.plan.outputs.native_target }}
+
+  resolve-inputs:
+    name: Resolve one shared candidate lock
+    needs: [plan, native]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      lock_sha256: ${{ steps.lock.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Resolve archive hashes and fresh native producer metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_RUN_ID: ${{ needs.native.outputs.run_id }}
+          NATIVE_TARGET: ${{ needs.plan.outputs.resolver_target }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/app-input-resolution"
+          native_args=()
+          if [ "$NATIVE_TARGET" != none ]; then
+            test "$NATIVE_RUN_ID" = "$GITHUB_RUN_ID"
+            native_args=(--native-run-id "$NATIVE_RUN_ID" --allow-current-run)
+          fi
+          python tool/ci/resolve_app_inputs.py \
+            --output-dir "$RUNNER_TEMP/app-input-resolution" \
+            --native-target "$NATIVE_TARGET" "${native_args[@]}" 2>&1 \
+            | tee "$RUNNER_TEMP/app-input-resolution/resolution.log"
+      - name: Pin the shared candidate checksum
+        id: lock
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/app-input-resolution/app_inputs.resolved.lock.json"
+          test -s "$candidate"
+          echo "sha256=$(sha256sum "$candidate" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload shared candidate and resolution evidence
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-input-resolution
+          path: ${{ runner.temp }}/app-input-resolution/
+          if-no-files-found: error
+          retention-days: 14
+
+  build:
+    name: App / ${{ matrix.platform }} / ${{ matrix.arch }}
+    needs: [plan, resolve-inputs]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.resolve-inputs.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: qfli_sql
+    env:
+      QFLI_PLATFORM: ${{ matrix.platform }}
+      QFLI_ARCH: ${{ matrix.arch }}
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+      FLUTTER_OHOS_STORAGE_BASE_URL: https://flutter-ohos.obs.cn-south-1.myhuaweicloud.com
+      PUB_HOSTED_URL: https://pub.dev
+      PYTHONUTF8: '1'
+    steps:
+      - name: Check out application source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: qfli_sql
+          persist-credentials: false
+      - name: Check out the pinned shared core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: azurekiln2333/qflistudio-core
+          # Tested baseline only; the lock keeps migrationFinal=false.
+          ref: 476a30acee21dc486ee2849dd8064a7be665e4d5
+          path: qflistudio-core
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Download this run's shared candidate lock
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: app-input-resolution
+          path: ${{ runner.temp }}/app-input-resolution
+      - name: Verify and expose the same lock to every helper
+        id: candidate
+        env:
+          LOCK_SHA256: ${{ needs.resolve-inputs.outputs.lock_sha256 }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re
+          candidate = pathlib.Path(os.environ['RUNNER_TEMP']) / 'app-input-resolution/app_inputs.resolved.lock.json'
+          expected = os.environ['LOCK_SHA256']
+          assert re.fullmatch(r'[0-9a-f]{64}', expected), 'Missing resolver candidate checksum'
+          assert hashlib.sha256(candidate.read_bytes()).hexdigest() == expected, 'Candidate differs between resolver and packaging job'
+          lock = json.loads(candidate.read_text(encoding='utf-8'))
+          assert lock['core']['repository'] == 'azurekiln2333/qflistudio-core'
+          assert lock['core']['commit'] == '476a30acee21dc486ee2849dd8064a7be665e4d5', 'Core pin differs from tested baseline'
+          assert lock['core']['migrationFinal'] is False, 'Final core migration is not accepted'
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              print(f'QFLI_APP_INPUTS_LOCK={candidate.resolve()}', file=output)
+          print(f'All packaging helpers use shared input lock SHA-256: {expected}')
+          PY
+      - name: Verify helper contracts
+        run: |
+          set -euo pipefail
+          reports="build/app-artifacts/${{ matrix.artifact }}/reports"
+          mkdir -p "$reports"
+          python -m unittest discover -s tool/ci -p test_app_build.py -v 2>&1 \
+            | tee "$reports/ci-helper-tests.log"
+      - name: Install Linux application build tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev \
+            libaio1t64 libnuma1
+      - name: Provision Java for Android and OHOS
+        if: matrix.platform == 'android' || matrix.platform == 'ohos'
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Android SDK
+        if: matrix.platform == 'android'
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+      - name: Install Android build components
+        if: matrix.platform == 'android'
+        run: |
+          sdkmanager --install 'platforms;android-36' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          sudo apt-get update
+          sudo apt-get install -y llvm-18
+      - name: Install the OHOS profile parser
+        if: matrix.platform == 'ohos'
+        run: python -m pip install --disable-pip-version-check json5==0.12.1
+      - name: Download and verify the OHOS command-line tools
+        if: matrix.platform == 'ohos'
+        run: python tool/ci/app_build.py setup-ohos
+      - name: Expose CMake to Xcode script phases
+        if: matrix.platform == 'macos'
+        run: |
+          # native/mysql/macos/bundle.py calls bare cmake from an Xcode script phase.
+          cmake --version
+          if [ ! -x /usr/local/bin/cmake ]; then
+            sudo mkdir -p /usr/local/bin
+            sudo ln -s "$(command -v cmake)" /usr/local/bin/cmake
+          fi
+      - name: Bootstrap the pinned Flutter-OH SDK
+        run: python tool/ci/app_build.py setup-flutter
+      - name: Stage verified native inputs
+        env:
+          # Only the Android and OHOS jobs download native runtime artifacts.
+          GITHUB_TOKEN: ${{ (matrix.platform == 'android' || matrix.platform == 'ohos') && github.token || '' }}
+        run: python tool/ci/app_build.py stage
+      - name: Build the application
+        run: python tool/ci/app_build.py build
+      - name: Select bounded Flutter AOT intermediate
+        if: matrix.platform == 'android'
+        run: python tool/ci/package_flutter_intermediate.py
+      - name: Upload selected Flutter intermediate separately
+        if: matrix.platform == 'android'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-intermediate-android-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/flutter-intermediate-android-${{ matrix.arch }}/app.so
+            ${{ runner.temp }}/flutter-intermediate-android-${{ matrix.arch }}/manifest.json
+            ${{ runner.temp }}/flutter-intermediate-android-${{ matrix.arch }}/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Inspect and package
+        run: python tool/ci/app_build.py inspect
+      - name: Finalize provenance and checksums
+        if: ${{ always() && steps.candidate.outcome == 'success' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python tool/ci/app_build.py finalize --job-status "$JOB_STATUS"
+      - name: Upload application package
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: qfli_sql/build/app-artifacts/${{ matrix.artifact }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}-logs
+          path: |
+            qfli_sql/build/app-artifacts/${{ matrix.artifact }}/reports/
+            qfli_sql/build/app-artifacts/${{ matrix.artifact }}/manifest.json
+          if-no-files-found: warn
+          retention-days: 14

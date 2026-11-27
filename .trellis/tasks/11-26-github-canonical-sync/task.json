@@ -15,12 +15,12 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": "d6362da46f551ccbda188564d42784f2b9203a51",
+  "commit": "d42e14dfc225c9e4a26d5273782a607bfe73d458",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "User SQL ruling 2026-11-27 17:15 supersedes final-core/ARMv7 migration blockers. Pin core476a30a. Source and target d6362da clean/equal. Hosted contracts/analysis pass; ten SQL widget failures require repair and full hosted suite. P2 sharing, P6 integration, P3 corrected log evidence, P4 static review, P1 gate/CI/handoff. Followups in planning-only 11-27-post-migration-platform-followups. No local product execution.",
+  "notes": "Accepted source/target migration checkpoint d42e14d counts for core release under ci-decoupled.md and core-320px-overflow.md. Core pin remains 476a30a. Its hosted suite has 266 passed, 34 skipped and two overflow failures without proven widget ownership. Baseline proof stopped; former blocker preserved as blocked-3.json. P6 current-source full-details diagnostic and P4 exact-byte static review are frozen; P1 integrates specs/evidence and requests the ordinary exact-SHA gate. New hosted compatibility, owner diagnosis and refreshed target parity are pending. No product acceptance or final-core SHA is claimed. Platform followups remain planning-only; no local product execution.",
   "meta": {}
 }

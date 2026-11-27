@@ -88,6 +88,28 @@ failure using the exception's stack, final test description and `[E]` record.
 The nearest progress line may belong to a passing test. Distinguish observed
 errors from source-based hypotheses until a hosted retry confirms the repair.
 
+### Preserve framework error details during diagnosis
+
+`tester.takeException()` returns the pending exception, not its surrounding
+`FlutterErrorDetails`. A failed `isNull` assertion may therefore show only an
+overflow summary and the assertion line. That line does not identify the
+layout owner. Matching overflow sizes across applications are not ownership
+evidence.
+
+When the original details are needed, scope an observer to the affected
+`testWidgets` callback. Capture its active nonnull `FlutterError.onError`,
+call `FlutterError.dumpErrorToConsole(details, forceReport: true)`, and forward
+the identical details to the captured handler exactly once in `finally`.
+Restore the captured handler in an outer `finally` before the callback exits.
+Do not call `takeException()` from the observer, suppress errors, re-enter
+`FlutterError.reportError`, or replace the suite-wide handler.
+
+Keep every existing assertion, interaction, viewport, timeout and cleanup.
+Diagnostic output can identify a widget only when the runtime supplies its
+creator information; do not invent missing file/line data. Require hosted
+analysis and the complete suite at the new immutable source SHA. A diagnostic
+run with the original failures is evidence for ownership, not a passing fix.
+
 ---
 
 ## Code Review Checklist

@@ -1,5 +1,31 @@
 # Execution Plan
 
+## Current-source overflow diagnostics, 2026-11-27
+
+This continuation applies `ci-decoupled.md` and `core-320px-overflow.md`.
+It supersedes the baseline-proof gate: the old blocker is preserved externally
+as `qflistudio-sql.blocked-3.json`, and accepted source migration remains
+valid for core release. SQL and Web log extraction found no relevant widget
+file/line. Matching 107px summaries do not justify a production repair.
+
+1. P6 owns only `test/sql_shared_core_integration_test.dart` and
+   `research/overflow-diagnostic-delivery.md`. Add a temporary full-details
+   forwarding handler inside the two catalog widget callbacks. Preserve the
+   existing body and all assertions, forwarding once and restoring in finally.
+2. Independent review checks exact hashes, callback-body equivalence, handler
+   lifetime, and unchanged core/SDK/lock/workflows. No local product execution.
+3. P1 owns the spec/task record, coherent commit and exact-SHA push request.
+   Use main and the ordinary gate; no direct push or diagnostic branch bypass.
+4. One Pi reads the new current-source hosted suite. Require its actual SHA,
+   run/job, complete test result and original-details output. Do not reproduce
+   old source, claim a failing diagnostic run passed, or guess a missing owner.
+5. Route a proven core owner to w63:p1 for held-main repair and final release;
+   route a proven SQL owner to a separately scoped Pi repair. Preserve all
+   assertions. Refresh target parity/ACK after any new SQL gate publication.
+6. `done.json` follows the required hosted pass and coordinated core update
+   when core-owned. Record pending gate/diagnostic/owner dependencies truthfully
+   without withdrawing the accepted migration or restarting baseline proof.
+
 ## Current migration acceptance (2026-11-27 17:15 ruling)
 
 Follow `D:/MyNewProjects/_orchestra/decisions/core-last.md` and

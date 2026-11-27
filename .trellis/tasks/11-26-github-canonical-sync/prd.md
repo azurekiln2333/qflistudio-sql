@@ -40,6 +40,19 @@ Make GitHub the canonical source for the SQL product repository, preserve all in
 
 ## Acceptance Criteria
 
+The later `ci-decoupled.md` and `core-320px-overflow.md` decisions separate
+source migration from CI completion. SQL source and target are accepted at
+`d42e14dfc225c9e4a26d5273782a607bfe73d458`, tree
+`f912ccc172fcc04d3eb8b9f88d80f0bc9a762153`, with clean GitHub-only clones and
+the target acknowledgement. This counts as migrated for core release.
+Baseline reproduction is stopped. The two remaining 107px layout failures
+must retain every assertion. Their hosted logs do not name a widget owner.
+Current-source diagnostic output may expose the original error details;
+it does not itself repair layout or prove ownership. A core-owned repair
+belongs to the core owner, followed by the coordinated final-core pin update
+and complete hosted suite before `done.json`. An app-owned repair belongs
+to SQL and must pass the ordinary publication and validation gates.
+
 The 2026-11-27 SQL-specific and core-last orchestra decisions govern migration
 acceptance. Core `476a30acee21dc486ee2849dd8064a7be665e4d5` is the approved
 migration pin. A final core update, upstream Oracle ARMv7 support, signing,

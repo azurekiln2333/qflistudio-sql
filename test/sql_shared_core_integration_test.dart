@@ -42,127 +42,145 @@ void main() {
     testWidgets(
       'real SQL ${tutorials ? 'tutorials' : 'examples'} filter and badges at 320px / 2x',
       (tester) async {
-        tester.view.physicalSize = const Size(320, 1000);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final repository = SqlContentRepository();
-        final catalog = await tester.runAsync(repository.load);
-        expect(catalog, isNotNull);
-        // This gate deliberately covers the shipped catalog before expansion.
-        expect(catalog!.tutorials, hasLength(126));
-        expect(catalog.examples, hasLength(126));
-        final title = tutorials
-            ? catalog.tutorials.last.lessons.last.title
-            : catalog.examples.last.title;
-        final code = tutorials
-            ? catalog.tutorials.last.lessons.last.code
-            : catalog.examples.last.code;
-        await tester.pumpWidget(
-          _app(
-            tutorials
-                ? LocalTutorialsTab(language: 'sql', repository: repository)
-                : ExampleCodeTab(language: 'sql', repository: repository),
-            scale: 2,
-          ),
-        );
-        await _until(
-          tester,
-          () =>
-              find.byKey(const ValueKey('content-query')).evaluate().isNotEmpty,
-        );
-        await tester.pumpAndSettle();
-        expect(
-          find.text(tutorials ? '126 lessons' : '126 examples'),
-          findsOneWidget,
-        );
-        final sqlChip = find.byKey(const ValueKey('content-language-sql'));
-        expect(sqlChip, findsOneWidget);
-        expect(find.byKey(const ValueKey('content-language-c')), findsNothing);
-        // The language row scrolls horizontally at this width and text scale.
-        await tester.ensureVisible(sqlChip);
-        await tester.pumpAndSettle();
-        expect(sqlChip.hitTestable(), findsOneWidget);
-        await tester.tap(sqlChip);
-        await tester.pumpAndSettle();
-        expect(tester.widget<ChoiceChip>(sqlChip).selected, isTrue);
-        final titles = tutorials
-            ? catalog.tutorials.expand(
-                (entry) => entry.lessons.map((lesson) => lesson.title),
-              )
-            : catalog.examples.map((entry) => entry.title);
-        // Exercise every catalog title through the real filter and lazy list.
-        // A metadata-only count cannot catch a hidden final row or a lost badge.
-        for (final itemTitle in titles) {
-          final query = find.byKey(const ValueKey('content-query'));
-          await tester.ensureVisible(query);
-          await tester.enterText(query, itemTitle);
+        final originalOnError = FlutterError.onError;
+        if (originalOnError == null) {
+          throw StateError('Expected the active testWidgets error handler');
+        }
+        FlutterError.onError = (details) {
+          try {
+            debugPrint(
+              'SQL/core diagnostic: ${tutorials ? 'tutorials' : 'examples'} at 320px / 2x',
+            );
+            FlutterError.dumpErrorToConsole(details, forceReport: true);
+          } finally {
+            originalOnError(details);
+          }
+        };
+        try {
+          tester.view.physicalSize = const Size(320, 1000);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final repository = SqlContentRepository();
+          final catalog = await tester.runAsync(repository.load);
+          expect(catalog, isNotNull);
+          // This gate deliberately covers the shipped catalog before expansion.
+          expect(catalog!.tutorials, hasLength(126));
+          expect(catalog.examples, hasLength(126));
+          final title = tutorials
+              ? catalog.tutorials.last.lessons.last.title
+              : catalog.examples.last.title;
+          final code = tutorials
+              ? catalog.tutorials.last.lessons.last.code
+              : catalog.examples.last.code;
+          await tester.pumpWidget(
+            _app(
+              tutorials
+                  ? LocalTutorialsTab(language: 'sql', repository: repository)
+                  : ExampleCodeTab(language: 'sql', repository: repository),
+              scale: 2,
+            ),
+          );
+          await _until(
+            tester,
+            () =>
+                find.byKey(const ValueKey('content-query')).evaluate().isNotEmpty,
+          );
           await tester.pumpAndSettle();
-          final itemRow = find.ancestor(
-            of: find.text(itemTitle),
+          expect(
+            find.text(tutorials ? '126 lessons' : '126 examples'),
+            findsOneWidget,
+          );
+          final sqlChip = find.byKey(const ValueKey('content-language-sql'));
+          expect(sqlChip, findsOneWidget);
+          expect(find.byKey(const ValueKey('content-language-c')), findsNothing);
+          // The language row scrolls horizontally at this width and text scale.
+          await tester.ensureVisible(sqlChip);
+          await tester.pumpAndSettle();
+          expect(sqlChip.hitTestable(), findsOneWidget);
+          await tester.tap(sqlChip);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ChoiceChip>(sqlChip).selected, isTrue);
+          final titles = tutorials
+              ? catalog.tutorials.expand(
+                  (entry) => entry.lessons.map((lesson) => lesson.title),
+                )
+              : catalog.examples.map((entry) => entry.title);
+          // Exercise every catalog title through the real filter and lazy list.
+          // A metadata-only count cannot catch a hidden final row or a lost badge.
+          for (final itemTitle in titles) {
+            final query = find.byKey(const ValueKey('content-query'));
+            await tester.ensureVisible(query);
+            await tester.enterText(query, itemTitle);
+            await tester.pumpAndSettle();
+            final itemRow = find.ancestor(
+              of: find.text(itemTitle),
+              matching: find.byType(ListTile),
+            );
+            expect(itemRow, findsOneWidget, reason: itemTitle);
+            await tester.ensureVisible(itemRow);
+            expect(
+              tester
+                  .widget<LanguageBadge>(
+                    find.descendant(
+                      of: itemRow,
+                      matching: find.byType(LanguageBadge),
+                    ),
+                  )
+                  .language,
+              'sql',
+              reason: itemTitle,
+            );
+          }
+          final row = find.ancestor(
+            of: find.text(title),
             matching: find.byType(ListTile),
           );
-          expect(itemRow, findsOneWidget, reason: itemTitle);
-          await tester.ensureVisible(itemRow);
+          await tester.ensureVisible(row);
+          final badge = tester.widget<LanguageBadge>(
+            find.descendant(of: row, matching: find.byType(LanguageBadge)),
+          );
+          expect(languageLabel(badge.language), 'SQL');
+          await tester.tap(row);
+          await tester.pumpAndSettle();
           expect(
             tester
                 .widget<LanguageBadge>(
                   find.descendant(
-                    of: itemRow,
+                    of: find.byType(AppBar),
                     matching: find.byType(LanguageBadge),
                   ),
                 )
                 .language,
             'sql',
-            reason: itemTitle,
           );
+          // The detail route must use the SQL asset, including its authored code.
+          await tester.scrollUntilVisible(
+            find.byType(CodeSnippet),
+            300,
+            scrollable: find.byType(Scrollable).first,
+          );
+          final snippet = tester.widget<CodeSnippet>(
+            find.byType(CodeSnippet).first,
+          );
+          expect(snippet.example.type, 'sql');
+          expect(snippet.example.code, code);
+          expect(tester.takeException(), isNull);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          final reset = find.byKey(const ValueKey('content-reset'));
+          await tester.ensureVisible(reset);
+          await tester.tap(reset);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(tutorials ? '126 lessons' : '126 examples'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        } finally {
+          FlutterError.onError = originalOnError;
         }
-        final row = find.ancestor(
-          of: find.text(title),
-          matching: find.byType(ListTile),
-        );
-        await tester.ensureVisible(row);
-        final badge = tester.widget<LanguageBadge>(
-          find.descendant(of: row, matching: find.byType(LanguageBadge)),
-        );
-        expect(languageLabel(badge.language), 'SQL');
-        await tester.tap(row);
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<LanguageBadge>(
-                find.descendant(
-                  of: find.byType(AppBar),
-                  matching: find.byType(LanguageBadge),
-                ),
-              )
-              .language,
-          'sql',
-        );
-        // The detail route must use the SQL asset, including its authored code.
-        await tester.scrollUntilVisible(
-          find.byType(CodeSnippet),
-          300,
-          scrollable: find.byType(Scrollable).first,
-        );
-        final snippet = tester.widget<CodeSnippet>(
-          find.byType(CodeSnippet).first,
-        );
-        expect(snippet.example.type, 'sql');
-        expect(snippet.example.code, code);
-        expect(tester.takeException(), isNull);
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-        final reset = find.byKey(const ValueKey('content-reset'));
-        await tester.ensureVisible(reset);
-        await tester.tap(reset);
-        await tester.pumpAndSettle();
-        expect(
-          find.text(tutorials ? '126 lessons' : '126 examples'),
-          findsOneWidget,
-        );
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
       },
     );
   }

@@ -15,12 +15,12 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": "e848a5da8e18253fa4b93ad6586cffd83a7311e9",
+  "commit": "2bec36ea0c577ca02c6ce24acb99cd24b4815935",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "All migration plans approved by unified directive 2026-11-27 09:35. Gate published e848a5d; source and target clean HEAD/tree equality verified for that checkpoint. Cloud validation 45955013018 failed one Python asset-parser exception contract; p2 repair is frozen and p4 bounded static review passed, with p3 hosted evidence frozen. The reviewed fix requires another gate, hosted validation and target refresh. Six-platform acceptance remains blocked by required Oracle ARMv7, final core SHA, non-Android intermediates, signing/installability and missing hosted acceptance. Task remains in_progress.",
+  "notes": "All migration plans approved by unified directive 2026-11-27 09:35. Gate published 2bec36e; source/target HEAD/tree equality and clean GitHub-only target verified. Cloud 45958672684 contracts/actionlint and Flutter analysis passed, but suite compilation resolved hosted xterm4.0.0. Core owner confirmed missing consumer vendor override; p2 owns pubspec/lock and existing resolved-root guard, p4 reviews. New repair requires gate/hosted retry/target refresh. Six-platform acceptance remains blocked by required Oracle ARMv7, final core SHA, non-Android intermediates and signing/installability. Task remains in_progress.",
   "meta": {}
 }

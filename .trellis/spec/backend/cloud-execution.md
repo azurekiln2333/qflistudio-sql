@@ -22,6 +22,8 @@ For the current application run, authenticate repository, workflow path, event, 
 
 Every app row downloads the same `app-input-resolution` candidate to runner temporary storage and verifies its SHA-256 before helper execution. The core checkout sibling is `qflistudio-core`; the Dart package remains `qfli_studio_core`. The tested baseline is qualified with `migrationFinal=false` until final core handoff. Update the lock, workflow assertions and intermediate contract together when that handoff arrives.
 
+The application must declare both dependency overrides: `re_editor` at `../qflistudio-core/vendor/re_editor` and `xterm` at `../qflistudio-core/vendor/xterm`. Dependency-package overrides are not inherited by the consuming application. Check all three resolved package roots (core, editor and terminal) against the pinned sibling before packaging. Hosted xterm 4.0.0 lacks the required UnicodeV11 and OHOS behavior; do not patch core casts or platform cases to accommodate that wrong dependency.
+
 Native source evidence uses an exact 57-file allowlist, not a full repository archive. Six explicit source/evidence upload paths include the member report and provenance checksums. Android Flutter intermediate evidence contains only the ABI-specific `app.so`, manifest and checksums, is bounded at 256 MiB, and has seven-day retention. Validate platform, source, lock, repository, run ID and attempt before stamping evidence. Other artifacts retain 14 days. Non-Android Flutter intermediates remain an explicit implementation gap.
 
 Durable Trellis specs, scripts, skills, tasks and journals must survive cloning. Ignore local identity, session pointers, caches, logs containing private data, SDKs and generated binaries. A clean Git status alone does not prove completeness when durable roots are ignored.
@@ -39,6 +41,7 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | Current PR API head differs from authenticated merge checkout | Keep both identities; validate their event relationship |
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
 | Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
+| Consumer resolves hosted xterm instead of the core vendor | Reject package binding; repair consumer override and lock, preserve core/SDK pins |
 | Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard; fail required target and record blocked acceptance |
 | Historical signing values or device captures | Preserve privately; sanitize current source without rewriting history |
 | Dirty detached worktree whose HEAD is already merged | Preserve uncommitted deltas before cleanup |

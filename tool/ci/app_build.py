@@ -704,7 +704,8 @@ def build(context):
     package_config = json.loads(required_file(package_file).read_text(encoding="utf-8"))
     packages = {entry["name"]: entry for entry in package_config.get("packages", [])}
     for name, expected in (("qfli_studio_core", ROOT.parent / "qflistudio-core"),
-                           ("re_editor", ROOT.parent / "qflistudio-core/vendor/re_editor")):
+                           ("re_editor", ROOT.parent / "qflistudio-core/vendor/re_editor"),
+                           ("xterm", ROOT.parent / "qflistudio-core/vendor/xterm")):
         entry = packages.get(name)
         if not entry:
             raise RuntimeError(f"Resolved Dart package is missing: {name}")

@@ -38,6 +38,13 @@ P1 owns spec/task/progress, commit, gate and target handoff. The published
 e848a5d checkpoint equals the target, but cloud-validation 45955013018 failed
 one Python fixture; the repair must receive hosted evidence at its own SHA.
 
+That parser repair passed hosted contracts at published 2bec36e. The next
+observed failure selects hosted xterm instead of core's vendor. Current p2
+scope is pubspec.yaml, pubspec.lock, the existing app_build.py resolved-root
+tuple and vendor-xterm-fix.md. P4 owns vendor-xterm-review.md. P1 owns matching
+policy/spec/task/cloud-followup evidence. Preserve core/SDK pins. Validate on
+GitHub, publish through the gate, then compare the target again.
+
 ## Original plan (historical)
 
 1. Complete read-only inventory of source and target repositories, all remotes, all refs, dirty paths, ignore rules, Trellis artifacts, CI references, WSL distributions, and output sizes.

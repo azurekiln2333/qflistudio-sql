@@ -104,4 +104,3 @@ No hosted run for the combined frozen repair SHA has been supplied in this revie
 ## Current verdict
 
 **Combined static review: PASS. Hosted validation: unexecuted at the frozen repair SHA.** P2 and P6 each pass bounded independent review. This does not establish a passing test suite, migration publication, or hosted gate result.
-

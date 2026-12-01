@@ -1,0 +1,82 @@
+# SQL rollout execution plan
+
+## Ordered deliverables
+
+1. Complete planning research and this task's final review.
+   Read global/project/workflow in order; verify model and Pi footers.
+2. Persist collaboration rules as a standalone documentation commit on main.
+3. After planning review, run task.py start and create the implementation branch.
+   Publish verified .version/template-hashes metadata and required ignore rules.
+4. Align Android native/app/resolver target contracts to the supported 64-bit
+   ABIs. Add native workflow pull_request and preserve current-run provenance.
+5. Add OHOS assembleApp, output discovery, identity/archive inspection and
+   two-package manifest/checksum coverage. Extend meaningful hosted fixtures.
+6. Rename log artifacts to logs-<artifact> and prove package-only selection.
+   Record the central owner's distinct-platform-identity dependency.
+   Add the release descriptor against actual output paths and update bounded
+   status-failure wording. Commit each finished unit and push its branch.
+7. Open the PR. Read all PR run results with gh. Fix concrete failed checks,
+   obtain independent full-scope review, then merge only after all CI succeeds.
+8. Write developer-notes preservation and three user READMEs, using section 5
+   of the master plan and the readme research inventory. Each file gets its own
+   conventional commit and push. Workflow link/lint changes use another PR.
+9. Update cloud/native specs for the approved publication policy and packaging
+   contracts. Record exact source/core, run/job IDs and artifact metadata.
+10. Fetch --prune and inventory branches/worktrees/PRs. Prove merge or push
+    archive tags before removing obsolete refs. Detach/recycle Temp worktrees.
+11. Complete Trellis records and verify latest main workflows through gh.
+    Report three README paths/commits, main SHA, runs and actual conclusions.
+
+## Context and ownership
+
+implement.jsonl and check.jsonl supply real spec/research context.
+p2: helper/packaging tests. p3: workflows and coordinated resolver contracts.
+p4: metadata and independent review. p5: release descriptor and UI wording.
+Main integrates, updates specs and owns all Git mutations.
+README depends on the completed source-fact inventory and output decisions.
+Branch closeout depends on merged work, green main CI and preservation evidence.
+
+## Hosted checks
+
+- Actionlint, shell syntax and Python helper/resolver/provenance contracts.
+- Flutter analysis and full test suite against the immutable shared core.
+- Real native producers and all existing platform package jobs.
+- Android release ID/ABI/native/assets/signature and OHOS HAP/APP validation.
+- Artifact API metadata, manifest/checksum coverage and descriptor selectors.
+- README link/section/length/fact review. Existing Chinese lint, if present,
+  targets both docs/ translations and runs only on GitHub Actions.
+
+Local commands are limited to text/Git/gh/Trellis metadata.
+Use bounded noninteractive Git network processes. Never execute product tools.
+
+## Progress and evidence
+
+- [x] Required instruction order and main gpt-6-astra / ultra verified.
+- [x] Four Pi footers confirmed newapi/gpt-6.1-sol / max.
+- [x] Four initial independent Pi research reports completed.
+- [x] Collaboration rules published at ccc462c57a8cc2ea8382e8faf1e3848ddcd211da.
+- [x] Fetch/branch/worktree/PR inventory: main only, one owner worktree, no PR.
+- [x] Independent final planning review approves the corrected design.
+- [x] Trellis context metadata validation: exit 0, implement 9/check 12 entries.
+- [ ] Final user planning review received; task.py start remains unrun.
+- [x] Main resolved workflow/metadata follow-ups from source and reviewed plans.
+  Pi p3/p4 exhausted three fresh-session connection retries and were left idle.
+  Their observed fallback model was deepseek-v4.1-flash; restore gpt-6.1-sol
+  before the next new task as directed by the user.
+- [ ] Trellis metadata and implementation PRs complete.
+- [ ] APK/HAP/APP and descriptor verified on hosted runners.
+- [ ] Three user READMEs and development notes committed separately.
+- [ ] Latest main CI success and final branch/PR closeout.
+
+Rules commit cloud run 46727245552 completed with success. App run 46727245740
+remains queued at the latest observation. Packaging acceptance is outstanding.
+
+## Deferred approved work
+
+The separate cross-app toolchain request follows this rollout. Its source is
+../qflistudio-next/.trellis/tasks/12-02-cross-app-toolchains/prd.md, section 4.
+SQL owns an Android toolchain module/artifact, OHOS receiver integration and
+truthful SQL-query capability declarations. Implementation waits for the
+explicit contract-freeze notification from next owner w6D:p1. Read-only research
+is allowed before that notification. Do not add toolchain delivery to this
+rollout's acceptance or implement guessed metadata/protocol fields.

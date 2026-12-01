@@ -1,0 +1,12 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Review native/runtime and packaging contracts using hosted validation only."}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Review user-visible behavior and offline semantics without local tests."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Review workflow/helper/resolver/manifest consistency across layers."}
+{"file":".trellis/spec/backend/cloud-execution.md","reason":"Cloud-only execution, immutable input and source/attempt/producer contracts; current user publication rules override the historical gate."}
+{"file":".trellis/spec/backend/native-ci.md","reason":"Native and application packaging checks, supported ABI evidence and artifact layout."}
+{"file":".trellis/spec/frontend/sql-terminal-offline.md","reason":"Preserve offline semantics, terminal limitations and same-device sharing."}
+{"file":".trellis/tasks/12-02-product-rollout/research/packaging.md","reason":"Existing APK path, missing APP assembly and package identity/content checks."}
+{"file":".trellis/tasks/12-02-product-rollout/research/workflows.md","reason":"Current failure evidence, native fan-in and PR trigger design."}
+{"file":".trellis/tasks/12-02-product-rollout/research/trellis-and-branches.md","reason":"Verified generated metadata, preserved dirty paths and branch inventory."}
+{"file":".trellis/tasks/12-02-product-rollout/research/ui-and-manifest.md","reason":"Package IDs, UI confidence preservation and release artifact selectors."}
+{"file":".trellis/tasks/12-02-product-rollout/research/readme.md","reason":"User-facing facts, title, README paths and lossless developer-note migration."}
+{"file":".trellis/tasks/12-02-product-rollout/research/planning-review.md","reason":"Review selector/log separation and record central platform-identity dependency."}

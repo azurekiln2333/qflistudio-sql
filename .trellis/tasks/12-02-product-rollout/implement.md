@@ -58,18 +58,21 @@ Use bounded noninteractive Git network processes. Never execute product tools.
 - [x] Fetch/branch/worktree/PR inventory: main only, one owner worktree, no PR.
 - [x] Independent final planning review approves the corrected design.
 - [x] Trellis context metadata validation: exit 0, implement 9/check 12 entries.
-- [ ] Final user planning review received; task.py start remains unrun.
+- [x] User said continue after final planning review; task is in_progress.
 - [x] Main resolved workflow/metadata follow-ups from source and reviewed plans.
-  Pi p3/p4 exhausted three fresh-session connection retries and were left idle.
-  Their observed fallback model was deepseek-v4.1-flash; restore gpt-6.1-sol
-  before the next new task as directed by the user.
+  The coordinator attributed EADDRINUSE/ENOBUFS/ECONNREFUSED to local port
+  exhaustion, not model concurrency. The network recovered. All four Pi now
+  use newapi/gpt-6.1-sol / max and have independent implementation assignments.
 - [ ] Trellis metadata and implementation PRs complete.
 - [ ] APK/HAP/APP and descriptor verified on hosted runners.
 - [ ] Three user READMEs and development notes committed separately.
 - [ ] Latest main CI success and final branch/PR closeout.
 
-Rules commit cloud run 46727245552 completed with success. App run 46727245740
-remains queued at the latest observation. Packaging acceptance is outstanding.
+Rules commit cloud run 46727245552 completed with success.
+Planning commit 1a11dea88914fb48ea173d407a719b20e3865c9c passed cloud run
+46736043157. App run 46736043133 failed the ARMv7 producer and native handoff;
+other native producers passed and app jobs were skipped. Packaging acceptance
+is outstanding. Branch feat/product-rollout owns the reviewed implementation.
 
 ## Deferred approved work
 

@@ -10,8 +10,8 @@ receives verified release APK and unsigned OHOS HAP/APP artifacts.
 The user authorized this scope, incremental commits/pushes, PRs, green-CI
 merges and branch closeout on 2026-12-02. Master plan revision
 9b727ecb26fdaba4bcca2a5294e620ad3e971588 includes the Pi fallback rule.
-The current task is in planning. Its final SQL planning summary awaits review
-before task.py start, as required by the injected workflow-state instruction.
+The final SQL planning summary was presented and independently reviewed.
+The user's subsequent continue instruction approved implementation.
 
 ## Background and evidence
 

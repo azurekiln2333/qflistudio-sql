@@ -63,9 +63,10 @@ Use bounded noninteractive Git network processes. Never execute product tools.
   The coordinator attributed EADDRINUSE/ENOBUFS/ECONNREFUSED to local port
   exhaustion, not model concurrency. The network recovered. All four Pi now
   use newapi/gpt-6.1-sol / max and have independent implementation assignments.
-- [ ] Trellis metadata and implementation PRs complete.
+- [x] Portable Trellis metadata committed; implementation is published in PR #1.
+- [x] Full-scope source and documentation review approves the combined change.
 - [ ] APK/HAP/APP and descriptor verified on hosted runners.
-- [ ] Three user READMEs and development notes committed separately.
+- [x] Three user READMEs and development notes committed separately.
 - [ ] Latest main CI success and final branch/PR closeout.
 
 Rules commit cloud run 46727245552 completed with success.
@@ -85,6 +86,42 @@ Published implementation checkpoints:
 - The central release owner reported distinct-platform-ID support merged at
   90cc3fd6f40fe256c9bab926520148d30d086633 after successful run 46787186705.
   SQL package production and descriptor acceptance remain owned by this task.
+
+Integrated checkpoint 4ecf63b408c1676996636957a558f1ebed02af5c:
+
+- e62e6b254f63fd867e93dce3624dfd4caa7a7afd adds reviewed APK identity and
+  unsigned HAP/APP validation, pinned wrapper selection, archive/native/assets
+  checks, nested HAP equality, inventories and final hashes. Hosted mocked
+  fixtures cover aapt discovery/dump, ID rejection and apksigner invocation.
+- Cloud run 46806148043 succeeded: 86 Python contracts, actionlint, no Flutter
+  analysis issues, 268 Flutter passes and 34 skips. Its optional resolution
+  job was skipped; application resolution has its own required job.
+- Hosted logs record core 8e031313ffc8d531c5a6b4d131f721f35da04c86 and Flutter
+  62357a93d653bf844f730bb1f4b7cc9e2139d14e. This does not establish actual
+  pinned-toolchain application assembly.
+- Native run 46806148044 succeeded with all six jobs successful.
+- Application run 46806148058 failed at resolver job 143236558742. All native
+  producers and their handoff succeeded, but application jobs were skipped.
+  The first error is `Pull request API head and built merge revision mismatch`.
+  Its built source is 35304cfc521c65cc0e2f7b0ff4291a283ee1fd03. p3 owns a
+  provenance-preserving resolver repair and hosted regression coverage.
+- Independent source/package/document reviews are recorded in research/.
+  PR #1 must remain unmerged until its current head passes required workflows.
+
+Separately committed user documentation:
+
+| Path | Commit |
+| --- | --- |
+| docs/development.md | 6cbbc69053eb91809bdc691abe405aa85f6f6472 |
+| README.md | 9178d5871c8e863b3380ff21998096d227ccd81a |
+| docs/README.zh-CN.md | 15f0a813200a7b293de357baa1c05b85ecfe7182 |
+| docs/README.zh-TW.md | 85ae8d6306f3b531fc891389a385b90f16942af3 |
+
+The user separately requested an exact CLAUDE.md-only main commit. Published
+88fc4623530d8966422212b32b985927c61a35e2 contains only that file. Its temporary
+main worktree was detached and moved intact into
+E:/MyNewProjects/Temp/ARecyclerBin/qflistudio-sql-claude-rules-20261202.
+The primary feature worktree, README worktree and user icon/ remain preserved.
 
 ## Deferred approved work
 

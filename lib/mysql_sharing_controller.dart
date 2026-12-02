@@ -120,7 +120,7 @@ class MySqlSharingController extends ChangeNotifier {
       } on Object {
         if (_disposed || generation != _generation) return;
         _status = null;
-        _error = '无法确认服务状态。请刷新状态。';
+        _error = '服务状态读取失败。请刷新状态。';
       } finally {
         if (!_disposed && generation == _generation) {
           _busy = false;

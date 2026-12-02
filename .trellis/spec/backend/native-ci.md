@@ -4,8 +4,10 @@
 Applies to .github/workflows/native-build.yml and tool/ci orchestration.
 Build OHOS arm64, Android arm64-v8a/x86_64 and iOS SQLite on hosted runners.
 ARMv7 plumbing exists but pinned Oracle MySQL 8.4.6 rejects 32-bit pointers.
-Default all/Android remains blocked until an explicitly reviewed port or scope
-decision. Do not remove the upstream guard or call this target supported.
+The approved 2026-12-02 rollout limits default all/Android producers to
+arm64-v8a and x86_64. Preserve historical ARMv7 receipts and low-level plumbing
+as an unsupported follow-up. Do not remove the upstream guard or call ARMv7
+supported.
 Do not build desktop engines when official upstream binaries are available.
 
 ## 2. Signatures
@@ -16,9 +18,12 @@ Do not build desktop engines when official upstream binaries are available.
 - python3 tool/ci/package_native.py package <root> <destination> <target>
 - QFLI_BUILD_JOBS defaults to 1 in native scripts; CI sets 2.
 - workflow_dispatch input target is all (default), android, ohos or ios.
-  The main/PR app workflow calls selected reusable native producers. Dedicated
-  native-branch and manual runs retain targeted native retries. See the workflow
-  for the exact trigger filters; do not duplicate main builds in both workflows.
+  workflow_call additionally accepts none for app rows without native inputs.
+- native-build.yml declares pull_request for main and push for
+  ci/native-build-**. The main/PR app workflow retains its same-run reusable
+  invocation named Fresh native inputs. Direct native PR execution and the
+  reusable app producers are separate runs; each preserves its own provenance.
+  Manual runs retain targeted native retries.
 
 ## 3. Contracts
 Reuse pinned MySQL8.4.6/OpenSSL3.5.3 archives and existing target patches.
@@ -33,6 +38,19 @@ New packages include the repository LICENSE unchanged alongside upstream notices
 The manifest and SHA256SUMS cover that license, as they cover other packaged files.
 Logs upload on failures; incomplete runtimes never upload as successful packages.
 
+The Android producer matrix is exactly `[arm64-v8a, x86_64]`. The resolver's
+`NATIVE_TARGET_ARTIFACTS` requires both corresponding native artifacts for
+`android`, OHOS arm64 for `ohos`, and their union for `all`. Historical lock
+keys do not define this set. Preserve any ARMv7 receipt without making it a
+required producer. iOS SQLite remains a native workflow output and does not
+become an Android/OHOS resolver input.
+
+The native handoff waits for source-inputs and every selected platform job.
+It exposes the current run ID only when those jobs succeed. The app workflow
+resolves the candidate from its own reusable producers; a direct native PR run
+cannot substitute for them. Keep the exact job-name, source/head, attempt,
+artifact interval and digest checks in [Cloud execution](./cloud-execution.md).
+
 ## 4. Validation / Errors
 Bad source hash, SDK metadata, ABI, dependency or missing required file fails.
 Existing iOS output directory fails without deleting it. Failed tee pipelines
@@ -40,6 +58,14 @@ must fail the workflow (explicit bash pipefail). Artifacts expire after 14 days.
 Audit every packaged OHOS shared library after adding SQLite NAPI. Each dependency
 must be packaged or be an allowed platform library. The private Oracle image must
 depend only on libc.so. An earlier Oracle-only export check does not cover SQLite.
+
+| Condition | Required result |
+| --- | --- |
+| Selected native job failed or skipped | Fail native handoff |
+| Required arm64-v8a, x86_64 or selected OHOS artifact missing/invalid | Fail required-target resolution |
+| Supported lock entry removed | Keep the artifact mandatory; reject its absence |
+| Historical ARMv7 artifact/job present or absent | Ignore it for supported-target selection and preserve its lock receipt |
+| Separate native PR run succeeds | Keep app same-run producer authentication mandatory |
 
 ## 5. Good / Base / Bad
 Good: download verified Oracle native output and stage through production scripts.
@@ -57,9 +83,23 @@ target alone does not establish the minimum encoded in every object.
 Pass the input file before lipo -verify_arch. That option consumes following
 arguments as architecture names, so a trailing filename is rejected by Apple lipo.
 
+Hosted resolver tests cover supported targets, missing/failed producers,
+removed lock entries, ARMv7 receipt preservation and both Android current-run
+provenance records. Workflow tests require literal PR triggers and agreement
+between the native matrix, app helper and resolver. Preserve same-run candidate
+handoff and rejection of failed selected producers.
+
 ## 7. Wrong vs Correct
-Wrong: invoke git push directly or publish to mirror push URLs.
-Correct: configure GitHub only and submit the reviewed full SHA to the orchestra gate.
+Wrong: push code/workflow changes directly to main or publish to mirror URLs.
+Correct: use GitHub-only fetch/push URLs, publish a branch and merge after
+applicable/selected PR checks and workflow aggregates succeed. Record optional
+unselected jobs as skipped, not passed. Documentation/Trellis-only commits may
+push main directly.
+Track exact source/core/run evidence and latest-main results under
+[Cloud execution](./cloud-execution.md). Historical orchestra receipts do not
+replace the current branch/PR rule.
+Wrong: derive required Android producers from every historical lock key.
+Correct: require arm64-v8a and x86_64 explicitly and preserve ARMv7 history.
 Wrong: delete build/mysql-port wholesale as a cache.
 Correct: preserve runtime packages and production database backups there.
 Wrong: lipo -verify_arch arm64 path/to/lib.a.
@@ -82,6 +122,8 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
 - The plan job prints the matrix. A job-level if cannot read matrix, so the plan
   job is what lets one selected platform skip every other runner.
 - Matrix entries carry platform, arch, runner and artifact (app-<platform>-<arch>).
+- Android rollout rows are arm64-v8a and x86_64. Keep app/native/resolver target
+  sets aligned without removing historical ARMv7 lock records or low-level code.
 - The Flutter-OH tag in the lock builds every platform. Non-OHOS jobs run
   flutter config --no-enable-ohos; otherwise pub get demands an OHOS SDK.
 - The app and qflistudio-core check out side by side (qfli_sql/, qflistudio-core/).
@@ -110,6 +152,27 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   install(DIRECTORY) uses USE_SOURCE_PERMISSIONS to keep executable bits.
 - Artifact layout: packages/, reports/, licenses/, manifest.json, SHA256SUMS.
   The package moves into packages/ only after inspection passes.
+- App package artifacts retain `${{ matrix.artifact }}`. App logs use
+  `logs-${{ matrix.artifact }}`, so the release selector `app-android-*` matches
+  both supported APK artifacts and excludes logs. This naming change does not
+  rename native workflow log artifacts.
+- `.github/release-artifacts.json` uses schema 1, branch main and workflow
+  app-build.yml. Its Android selector is app-android-* with packages/*.apk and
+  applicationId com.azurekiln.qfli.sqlab. Its OHOS selector is app-ohos-arm64
+  with packages/*.hap, packages/*.app and bundleName com.azurekiln.qfli.sql.
+  These IDs intentionally differ. Validate each package against its own
+  platform-specific identity; changing SQL IDs to satisfy a cross-platform
+  equality assumption is not an allowed repair.
+- Central owner report: qflistudio-release PR #1 merged at main
+  `90cc3fd6f40fe256c9bab926520148d30d086633` after successful run
+  `46787186705`. Its release.py now validates Android applicationId separately
+  from OHOS bundleName, with regression coverage for distinct IDs. This is
+  owner-reported central evidence; real SQL package acquisition and acceptance
+  remain pending.
+- A release descriptor declares acquisition paths; it does not prove that a
+  hosted package exists or passes inspection. Record exact artifact/run/source
+  evidence before claiming central acquisition. Detailed APP assembly and
+  inspection contracts require the completed helper review and hosted result.
 - Desktop installers are Inno Setup EXE, Linux DEB and macOS DMG. Source
   implementation does not prove successful generation, installation or signing.
 - Current-run native identity, candidate-lock handoff, source allowlists and
@@ -123,11 +186,22 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
 - A failed job removes packages/ and SHA256SUMS and keeps reports/. The package
   upload runs only on success. The logs upload runs always.
 - Expired native artifacts fail with a message that names the fix.
+- A release glob matching an app log artifact fails selector coverage. Require
+  representative package/log artifact names and package paths in hosted tests.
+- Reject a package whose ID differs from its own platform descriptor. Do not
+  compare Android applicationId with OHOS bundleName or change SQL's identities
+  to satisfy such a comparison.
 
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.
 Correct: add it to app_inputs.lock.json and read it from there.
 Wrong: use relative install destinations under the Flutter Windows runner.
 Correct: pass QFLI_MYSQL_INSTALL_DIR as an absolute generator expression.
-Wrong: report a debug-signed APK or an unsigned HAP as a release package.
-Correct: state the signing state in the manifest and the job summary.
+Wrong: describe a release-mode APK or an unsigned HAP as formally signed or
+device-accepted based on packaging alone.
+Correct: record build mode and signing state separately in the manifest and
+job summary. Formal signing belongs to the private qflistudio-release pipeline;
+installation and device acceptance require their own evidence.
+Wrong: name app logs app-android-arm64-v8a-logs under an app-android-* selector.
+Correct: name them logs-app-android-arm64-v8a and assert the selector excludes
+that artifact while retaining both supported APK artifacts.

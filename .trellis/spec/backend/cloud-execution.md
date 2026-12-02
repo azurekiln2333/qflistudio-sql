@@ -4,19 +4,71 @@
 
 Applies to every agent modifying or validating SQL and to migration of its Git and Trellis state. The user requires builds, tests, dependency restoration, and artifact generation on GitHub-hosted runners only.
 
+The 2026-12-02 product rollout authorization governs current publication.
+Historical orchestra push receipts remain evidence for their exact revisions;
+they do not replace the branch/PR and CI rules below.
+
 ## 2. Signatures
 
-- `gh workflow run cloud-validation.yml --repo azurekiln2333/qflistudio-sql --ref main -f resolve_inputs=true -f native_run_id=43937691966 -f full_validation=false`
+- `gh workflow run cloud-validation.yml --repo azurekiln2333/qflistudio-sql --ref <reviewed-ref> -f resolve_inputs=true -f native_run_id=<validated-native-run-id> -f full_validation=false`
 - `python tool/ci/resolve_app_inputs.py --output-dir <runner-temp-directory> --native-run-id <run-id> --native-target <available|all|android|ohos|none> [--allow-current-run] [--archives <missing|all|none>]` (GitHub runner only)
 - `python tool/ci/app_build.py <setup-flutter|setup-ohos|stage|build|inspect|finalize>` consumes the reviewed lock through `QFLI_APP_INPUTS_LOCK`. Workflow steps persist that variable through `GITHUB_ENV`.
-- Publication: write `D:/MyNewProjects/_orchestra/push/qflistudio-sql.json` with `{ "repo": "qflistudio-sql", "commit": "<full SHA>", "allow": [] }`. The coordinator reads the matching result file. Do not invoke `git push` directly.
+- Publication: `git push -u origin <branch>` for code/workflow changes, followed
+  by a PR targeting `main`. Only documentation/Trellis-only commits may use
+  `git push origin main` directly.
+- Remote inspection: `git remote get-url --all origin` and
+  `git remote get-url --push --all origin`; both must name GitHub endpoints.
+- CI inspection: `gh pr checks <pr-number>`, `gh run list --branch main`, and
+  `gh run view <run-id> --log-failed`, with
+  `--repo azurekiln2333/qflistudio-sql` when outside the SQL checkout.
 - Local inspection: `git status`, `git ls-remote --heads <explicit-url>`, `git diff`, `gh run view`, and text/hash inventory.
 
 ## 3. Contracts
 
+Main serializes Git mutations. Inspect `git status` before each commit and stage
+only the finished unit's files. Preserve peer changes. Commit each completed
+unit with an English imperative Conventional Commit and no attribution footer,
+then push it to GitHub. Code/workflow changes require a branch and PR. Applicable
+or selected PR checks and workflow aggregates must report success before merge.
+A required selected job that failed, skipped or remains pending blocks merge.
+Record intentionally unselected optional jobs as skipped, not passed; for
+example, input resolution is optional when `resolve_inputs=false`.
+Build/test workflows must declare `pull_request`. Documentation
+and Trellis-only commits may publish directly to `main`; a mixed code/docs
+commit follows the PR rule. The old orchestra-only push prohibition is
+superseded for this approved rollout.
+
+After each push, use gh to track that exact revision's workflows. After merge,
+verify all workflows for the latest `main` commit, not a previous green commit.
+Record the full source/core SHAs, PR head and built merge SHA where applicable,
+run ID/attempt, job conclusions and artifact metadata. Keep failed/skipped jobs
+explicit. After merge and preservation checks, detach eligible temporary
+worktrees, use `git worktree move` to move them into
+`E:/MyNewProjects/Temp/ARecyclerBin/`, then remove the merged branch refs.
+Do not delete their files. Report
+worktrees outside the authorized Temp root. Final closeout requires only
+`main`/`origin/main` (plus symbolic `origin/HEAD`), no open PRs and successful
+workflows at the latest `main` SHA.
+
 The resolver requires `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. It streams archive bytes on the runner, verifies existing size/digest anchors, and emits a candidate lock under runner temporary storage. It never replaces the tracked input lock or commits changes.
 
 Native artifact records bind artifact ID, SHA-256, source SHA, producer job, run ID and expiry. An overall failed run can contain a successful producer job. Validate that producer and its artifact, not only the aggregate result.
+
+`NATIVE_TARGET_ARTIFACTS` defines required producers independently of historical
+lock entries: `android` requires `native-android-arm64-v8a` and
+`native-android-x86_64`, `ohos` requires `native-ohos-arm64`, and `all` requires
+their union. Removing a supported lock key must not remove its requirement.
+Missing supported artifacts invalidate required-target resolution; `available`
+reports missing supported artifacts and clears their candidate entries instead
+of reusing old receipts. Preserve unsupported ARMv7 records in the tracked lock
+and leave them out of current rollout requirements. Its low-level plumbing and
+upstream 64-bit guard remain unchanged.
+
+`native-build.yml` declares a literal `pull_request` trigger for `main`.
+`app-build.yml` also calls it as `Fresh native inputs` in the same app run.
+The separate native PR run does not supply the app candidate: the app resolver
+authenticates only its own completed producers with `--allow-current-run`.
+Native handoff fails if any selected producer or source-input job fails.
 
 For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
 
@@ -36,10 +88,17 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 
 | Condition | Required result |
 | --- | --- |
+| Code/workflow commit proposed directly to main | Publish a branch and open a PR first |
+| Applicable/selected PR check failed, skipped or pending | Keep the PR unmerged; require success at the current revision |
+| Optional job intentionally unselected | Record it as skipped, not passed; require applicable checks and workflow aggregate success |
+| Earlier main revision is green | Check workflows for the latest main SHA before closeout |
+| Fetch or push URL is not GitHub | Correct the endpoint before publication |
 | Local or self-hosted resolver execution | Refuse before network or output writes |
 | Missing archive trust anchor | Refuse hash generation |
 | Wrong archive size/digest | Fail without promoting candidate |
 | Failed/missing native producer or expired artifact | Fail required target |
+| Supported producer absent from both lock and run | Fail required target; a missing lock key does not narrow the supported set |
+| Historical ARMv7 receipt or failed ARMv7 producer | Preserve history; exclude ARMv7 from supported rollout requirements |
 | Current PR API head differs from authenticated merge checkout | Keep both identities; validate their event relationship |
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
 | Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
@@ -52,6 +111,8 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 ## 5. Good / Base / Bad Cases
 
 Good: source and durable Trellis records are committed; a clean target clone has the same commit and tree; GitHub jobs provide explicit results.
+Good: publish a code change through a green PR, then verify all latest-main
+workflows and record their exact source/core/run evidence.
 Base: helper contracts pass in GitHub but platform builds or signing remain pending. Record that limited scope.
 Bad: describe missing tests, unsigned iOS archives, or a pending core update as complete product acceptance. Migration acceptance requires the complete hosted SQL suite and clean GitHub/source/target parity, with platform and release limitations listed as follow-ups under the 2026-11-27 SQL ruling.
 
@@ -59,12 +120,25 @@ Bad: describe missing tests, unsigned iOS archives, or a pending core update as 
 
 Run resolver fixtures, Python syntax, shell syntax, workflow lint, Flutter analysis/tests and platform package checks only in GitHub Actions. Resolver fixtures assert local/self-hosted refusal, missing anchors, size mismatch, expired artifacts, source mismatch and successful jobs inside failed runs. Helper/resolver fixtures must exercise PR API-head versus built-merge identity, wrong attempts/producer/time bounds, and historical successful producers inside failed runs. Source-policy fixtures assert exact archive membership; intermediate fixtures reject foreign run/platform/lock evidence. These definitions are not an execution result.
 
+Resolver fixtures must reject every missing or failed supported producer,
+including one whose lock key is absent. Cover `available` partial results,
+preserved ARMv7 receipts and both current-run Android provenance records.
+Workflow contracts must retain literal PR triggers, same-run reusable native
+producers and failure propagation. Package/log selectors and platform-specific
+identities follow [Mobile Native CI](./native-ci.md).
+
 Asset fixtures must reject both `- path: assets/product_icons/` and `- ../outside/` through the parser's RuntimeError contract. Cloud run `45955013018` exposed the former escaping as ValueError; do not weaken path safety to make the fixture pass.
 
 ## 7. Wrong vs Correct
 
+Wrong: use an old push-gate receipt to authorize a code commit directly to main.
+Correct: push the reviewed branch, obtain successful PR checks, merge and verify
+the latest main workflows. Documentation/Trellis-only changes may push main.
+
 Wrong: delete all of `build/mysql-port` because Git ignores it.
-Correct: preserve production databases, verified runtime capsules and unique scripts; remove only an inventoried disposable subset.
+Correct: preserve production databases, verified runtime capsules and unique
+scripts. Move only approved temporary worktrees/files to the user's recycler;
+the user owns deletion.
 
 Wrong: claim that local `main` is ahead of GitHub using a stale CNB tracking ref.
 Correct: query each configured endpoint and compare actual object IDs.

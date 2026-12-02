@@ -74,6 +74,18 @@ Planning commit 1a11dea88914fb48ea173d407a719b20e3865c9c passed cloud run
 other native producers passed and app jobs were skipped. Packaging acceptance
 is outstanding. Branch feat/product-rollout owns the reviewed implementation.
 
+Published implementation checkpoints:
+
+- 0b654d4 adds the release descriptor; 51447dd preserves Trellis version metadata.
+- bc517ff publishes reviewed supported native producers and resolver fixtures.
+- e726129 reports status-read failures directly and preserves privacy coverage.
+- e250f42 separates application logs and adds hosted workflow/selector contracts.
+- PR #1 tracks the implementation. Cloud run 46792805940 succeeded at 51447dd;
+  newer combined helper/workflow changes still require their own hosted result.
+- The central release owner reported distinct-platform-ID support merged at
+  90cc3fd6f40fe256c9bab926520148d30d086633 after successful run 46787186705.
+  SQL package production and descriptor acceptance remain owned by this task.
+
 ## Deferred approved work
 
 The separate cross-app toolchain request follows this rollout. Its source is

@@ -35,11 +35,12 @@ Rename log artifacts to logs-${{ matrix.artifact }} so app-android-* matches
 only APK artifacts. A hosted selector fixture must cover packages and logs.
 Do not add signing secrets or claim device acceptance.
 
-The central consumer currently requires Android applicationId to equal its
-OHOS bundleName (../qflistudio-release/scripts/release.py:192-195). SQL's IDs
-are different by design. Record this external owner dependency; do not change
-either ID or edit the central repository. Central acquisition acceptance needs
-its owner's platform-specific identity fix and hosted proof.
+SQL's Android applicationId and OHOS bundleName differ by design. Preserve both
+IDs. The central owner reported the independent identity check merged in
+qflistudio-release PR #1 at 90cc3fd6f40fe256c9bab926520148d30d086633, with
+successful PR run 46787186705. Its distinct-ID regression and acquisition cases
+cover the consumer change. SQL still owns source descriptor and real package
+acceptance; central consumer success does not establish SQL artifact output.
 
 ## UI and documentation
 

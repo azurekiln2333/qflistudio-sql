@@ -282,7 +282,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}-logs
+          name: logs-${{ matrix.artifact }}
           path: |
             qfli_sql/build/app-artifacts/${{ matrix.artifact }}/reports/
             qfli_sql/build/app-artifacts/${{ matrix.artifact }}/manifest.json

@@ -6,13 +6,14 @@ place that executes them.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
 import stat
 import struct
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -95,6 +96,73 @@ class AppBuildContractTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     app_build.relative_path(value)
+
+    def test_extract_tar_preserves_valid_directories_and_file_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "fixture.tar"
+            with tarfile.open(archive, "w") as package:
+                for name in (".", "oracle", "oracle/lib"):
+                    directory = tarfile.TarInfo(name)
+                    directory.type = tarfile.DIRTYPE
+                    package.addfile(directory)
+                member = tarfile.TarInfo("oracle/lib/runtime.bin")
+                contents = b"verified runtime bytes"
+                member.size = len(contents)
+                package.addfile(member, io.BytesIO(contents))
+            destination = root / "output"
+            self.assertEqual(destination, app_build.extract_archive(archive, destination))
+            self.assertEqual(contents, (destination / member.name).read_bytes())
+
+    def test_extract_tar_rejects_duplicate_files_and_directories_with_details(self):
+        for directory in (False, True):
+            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                archive = root / "fixture.tar"
+                name = "oracle/runtime" if directory else "oracle/data.bin"
+                members = []
+                with tarfile.open(archive, "w") as package:
+                    for contents in (b"old", b"newest"):
+                        member = tarfile.TarInfo(name)
+                        member.type = tarfile.DIRTYPE if directory else tarfile.REGTYPE
+                        member.size = 0 if directory else len(contents)
+                        package.addfile(member, None if directory else io.BytesIO(contents))
+                        members.append(member)
+                destination = root / "output"
+                with self.assertRaises(ValueError) as raised:
+                    app_build.extract_archive(archive, destination)
+                message = str(raised.exception)
+                self.assertIn(f"Duplicate tar member in {archive.name}: {name!r}", message)
+                for label, member in zip(("previous", "current"), members):
+                    self.assertIn(
+                        f"{label}(type={member.type!r}, linkname={member.linkname!r}, size={member.size})",
+                        message)
+                if directory:
+                    self.assertTrue((destination / name).is_dir())
+                else:
+                    self.assertEqual(b"old", (destination / name).read_bytes())
+
+    def test_protected_source_diagnostic_only_records_requested_git_diff(self):
+        for phase in ("build", "inspect", "finalize"):
+            with self.subTest(phase=phase):
+                # This context deliberately has no git_head/staging methods.
+                # Recording a diagnostic must not enter native input staging.
+                context = SimpleNamespace(command=mock.Mock())
+                name = "macos/Runner.xcodeproj/project.pbxproj"
+                self.assertIsNone(app_build.record_protected_source_diff(context, name, phase))
+                context.command.assert_called_once_with(
+                    ["git", "diff", "--no-ext-diff", "--", name],
+                    f"protected-source-diff-{phase}-project")
+
+    def test_protected_source_diagnostic_failure_does_not_replace_original_failure(self):
+        context = SimpleNamespace(command=mock.Mock(side_effect=RuntimeError("diagnostic unavailable")))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertIsNone(app_build.record_protected_source_diff(
+                context, "macos/Runner.xcodeproj/project.pbxproj", "build"))
+        self.assertIn("Could not record protected source diff", stderr.getvalue())
+        self.assertIn("diagnostic unavailable", stderr.getvalue())
+        context.command.assert_called_once()
 
     def test_verify_checksums_covers_every_file(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -215,6 +283,11 @@ class OhosPackageContractTests(unittest.TestCase):
                 platform="ohos", arch="arm64", artifact="app-ohos-arm64", work=work, output=output,
                 reports=output / "reports", lock_path=lock_path, packages_owned=False,
                 manifest={"built": True, "checksRun": [], "checksNotRun": [],
+                          "artifact": "app-ohos-arm64", "platform": "ohos",
+                          "sourceCommit": "a" * 40,
+                          "core": {"repository": "azurekiln2333/qflistudio-core", "commit": "b" * 40},
+                          "github": {"repository": "azurekiln2333/qflistudio-sql",
+                                     "runId": "46826925964", "runAttempt": "2"},
                           "ohosOutputs": {"hap": {"sha256": app_build.digest(hap)},
                                           "app": {"sha256": app_build.digest(app)}},
                           "ohosAppBuild": {"output": str(app)}})
@@ -226,7 +299,10 @@ class OhosPackageContractTests(unittest.TestCase):
         with self.fixture() as fixture:
             context = fixture.context
             app_build.inspect(context)
-            result = app_build.finalize(context, "success")
+            context.manifest["inputs"] = {"unrelatedFixture": "do-not-log-manifest"}
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), mock.patch.dict(os.environ, {"PRIVATE_FIXTURE": "do-not-log-env"}):
+                result = app_build.finalize(context, "success")
             paths = {entry["path"] for entry in result["packages"]}
             self.assertEqual({"packages/QFLISQLab-1.0.0-ohos-arm64-unsigned.hap",
                               "packages/QFLISQLab-1.0.0-ohos-arm64-unsigned.app"}, paths)
@@ -241,6 +317,22 @@ class OhosPackageContractTests(unittest.TestCase):
             self.assertTrue(paths | {"manifest.json", "reports/app_inputs.used.lock.json", "licenses/LICENSE"} <= listed)
             saved = json.loads((context.output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(result["packages"], saved["packages"])
+            lines = stdout.getvalue().splitlines()
+            self.assertEqual(1, len(lines))
+            prefix = "QFLI_PACKAGE_RECEIPT "
+            self.assertTrue(lines[0].startswith(prefix))
+            receipt = json.loads(lines[0][len(prefix):])
+            self.assertEqual({
+                "schema": 1, "artifact": "app-ohos-arm64", "platform": "ohos",
+                "sourceCommit": "a" * 40, "coreCommit": "b" * 40,
+                "runId": "46826925964", "runAttempt": "2",
+                "packages": saved["packages"],
+            }, receipt)
+            for package in receipt["packages"]:
+                packaged_file = context.output / package["path"]
+                self.assertEqual(packaged_file.stat().st_size, package["size"])
+                self.assertEqual(app_build.digest(packaged_file), package["sha256"])
+            self.assertNotIn("do-not-log", stdout.getvalue())
 
     def test_hap_rejects_wrong_identity_module_mode_permissions_and_contents(self):
         cases = ("bundle", "pack-bundle", "module", "module-type", "debug", "build-mode", "permissions",
@@ -329,10 +421,19 @@ class OhosPackageContractTests(unittest.TestCase):
                         app_build.inspect_ohos_app(fixture.context, path, fixture.hap)
 
     def test_zip_rejects_unsafe_duplicate_and_symlink_members(self):
-        for name in ("../outside", "/absolute", "C:/absolute", "a\\b", "a//b", "a/./b"):
-            with self.subTest(name=name), zipfile.ZipFile(io.BytesIO(self.archive_bytes({name: b"bad"}))) as package, \
-                    self.assertRaisesRegex(RuntimeError, "Unsafe archive entry"):
-                app_build.inspect_zip_entries(package, "fixture APP")
+        for name in ("../outside", "/absolute", "C:/absolute", "a\\b", "a//b", "a/./b", "a\x00b"):
+            with self.subTest(name=name):
+                # ZipInfo normalizes host separators (and truncates NUL) on
+                # write and read. Put the actual unsafe spelling into both
+                # filename headers without changing their lengths or offsets.
+                safe_name = b"x" * len(name)
+                raw = self.archive_bytes({safe_name.decode("ascii"): b"bad"})
+                self.assertEqual(2, raw.count(safe_name))
+                raw = raw.replace(safe_name, name.encode("ascii"))
+                with zipfile.ZipFile(io.BytesIO(raw)) as package:
+                    self.assertEqual([name], [info.orig_filename for info in package.infolist()])
+                    with self.assertRaisesRegex(RuntimeError, "Unsafe archive entry"):
+                        app_build.inspect_zip_entries(package, "fixture APP")
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as package:
             package.writestr("pack.info", "{}")
@@ -368,12 +469,26 @@ class OhosPackageContractTests(unittest.TestCase):
                         target.unlink()
                     else:
                         target.write_bytes(b"changed after inspection")
-                    with self.assertRaisesRegex(RuntimeError, "Package (inventory )?changed"):
+                    stdout = io.StringIO()
+                    with redirect_stdout(stdout), self.assertRaisesRegex(RuntimeError, "Package (inventory )?changed"):
                         app_build.finalize(context, "success")
+                    self.assertEqual("", stdout.getvalue())
                     self.assertFalse(context.manifest["applicationPackage"])
                     self.assertEqual([], context.manifest["packages"])
                     self.assertFalse((context.output / "packages").exists())
                     self.assertFalse((context.output / "SHA256SUMS").exists())
+
+    def test_finalize_emits_no_receipt_when_final_checksum_verification_fails(self):
+        with self.fixture() as fixture:
+            context = fixture.context
+            app_build.inspect(context)
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), \
+                    mock.patch.object(app_build, "verify_checksums", side_effect=RuntimeError("checksum mismatch")) as verify, \
+                    self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                app_build.finalize(context, "success")
+            verify.assert_called_once_with(context.output)
+            self.assertEqual("", stdout.getvalue())
 
     @contextmanager
     def build_fixture(self):
@@ -646,6 +761,46 @@ class NativeProvenanceTests(unittest.TestCase):
                 self.assertEqual(fixture["entry"]["sourceSha"], self.validate(fixture))
                 fixture["api_mock"].assert_not_called()
                 fixture["checkout_mock"].assert_called_once()
+
+    def test_current_parent_accepts_queued_aggregate_after_producer_success(self):
+        for event_name in ("pull_request", "push", "workflow_dispatch"):
+            with self.subTest(event=event_name), self.current_parent(event_name) as (fixture, _, _):
+                # A waiting sibling matrix job can make the aggregate queued
+                # while this consumer and its completed producer belong to it.
+                fixture["run"]["status"] = "queued"
+                self.assertEqual(fixture["entry"]["sourceSha"], self.validate(fixture))
+                self.assertEqual("completed", fixture["job"]["status"])
+                self.assertEqual("success", fixture["job"]["conclusion"])
+                fixture["checkout_mock"].assert_called_once_with(
+                    ["git", "rev-parse", "HEAD"], cwd=app_build.ROOT, text=True)
+                if event_name == "pull_request":
+                    fixture["api_mock"].assert_called_once_with(
+                        f"repos/{fixture['container']['repository']}/git/commits/{fixture['entry']['sourceSha']}")
+                else:
+                    fixture["api_mock"].assert_not_called()
+
+    def test_queued_parent_retains_source_attempt_and_producer_requirements(self):
+        cases = (("entry", "sourceSha", "e" * 40), ("entry", "runAttempt", 1),
+                 ("run", "run_attempt", 1), ("job", "run_attempt", 1),
+                 ("job", "status", "queued"), ("job", "status", "in_progress"),
+                 ("job", "conclusion", "failure"), ("job", "conclusion", "cancelled"),
+                 ("job", "name", "Other parent / Android native (arm64-v8a)"),
+                 ("metadata", "created_at", "2026-11-27T00:59:59Z"),
+                 ("metadata", "created_at", "2026-11-27T01:10:01Z"))
+        for section, key, value in cases:
+            with self.subTest(section=section, key=key, value=value), \
+                    self.current_parent("pull_request") as (fixture, _, _):
+                fixture["run"]["status"] = "queued"
+                fixture[section][key] = value
+                with self.assertRaises(RuntimeError):
+                    self.validate(fixture)
+
+    def test_current_parent_rejects_unrecognized_aggregate_status(self):
+        for status in (None, "", "unknown", "cancelled"):
+            with self.subTest(status=status), self.current_parent() as (fixture, _, _):
+                fixture["run"]["status"] = status
+                with self.assertRaises(RuntimeError):
+                    self.validate(fixture)
 
     def test_current_pr_rejects_wrong_event_identity_or_commit_provenance(self):
         cases = ("repository", "event", "pull_request", "head_object", "base_object",

@@ -73,6 +73,12 @@ The separate native PR run does not supply the app candidate: the app resolver
 authenticates only its own completed producers with `--allow-current-run`.
 Native handoff fails if any selected producer or source-input job fails.
 
+The current parent run API can report `queued` while its native producers are
+complete and an application job is executing. Accept `queued`, `in_progress`
+or `completed` only alongside the complete current-run identity checks and
+successful completed hosted producer records. The aggregate state cannot
+replace producer conclusions or weaken run/attempt/source/time binding.
+
 For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
 
 For PR builds, require complete lowercase 40-hex event base/head SHAs. The event
@@ -120,6 +126,8 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | PR number/ref, full base/head SHA, commit response SHA or ordered parents differ | Reject in both resolver and consumer |
 | Immutable source metadata request fails or returns malformed data | Reject; do not fall back to advisory merge metadata |
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
+| Parent API status queued with completed valid producers | Authenticate all other bindings; do not reject only the aggregate state |
+| Queued parent with incomplete or failed selected producer | Reject the producer and candidate |
 | Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
 | Consumer resolves hosted xterm instead of the core vendor | Reject package binding; repair consumer override and lock, preserve core/SDK pins |
 | Oracle MySQL 8.4.6 on Android ARMv7 | Preserve upstream 64-bit guard and failed target evidence; record the port/product decision and downstream package omissions as migration follow-ups |
@@ -156,6 +164,12 @@ SHAs, boolean or mismatched PR numbers, wrong refs, wrong commit response SHAs,
 missing/reordered/extra parents and checkout mismatch. Consumer integration
 fixtures must exercise the added immutable commit request in the real
 `fetch_native` call path, including its exact repository/source endpoint.
+
+Cover queued aggregate status in the resolver and consumer. The same fixtures
+must still reject incomplete/failed producers, stale attempts, changed source
+and artifact times outside the successful producer interval. Run app helper
+contracts on hosted Windows and macOS as well as Linux; archive-name behavior
+differs by operating system even when the input ZIP bytes are identical.
 
 Asset fixtures must reject both `- path: assets/product_icons/` and `- ../outside/` through the parser's RuntimeError contract. Cloud run `45955013018` exposed the former escaping as ValueError; do not weaken path safety to make the fixture pass.
 

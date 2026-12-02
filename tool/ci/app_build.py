@@ -320,15 +320,19 @@ def extract_archive(archive, destination):
             package.extractall(destination)
     else:
         with tarfile.open(archive, "r:*") as package:
-            seen = set()
+            seen = {}
             for member in package:
                 # Oracle archives can include a harmless './' root entry.
                 if member.name.rstrip("/") in (".", "") and member.isdir():
                     continue
                 relative_path(member.name)
                 if member.name in seen:
-                    raise ValueError("Duplicate tar member")
-                seen.add(member.name)
+                    previous = seen[member.name]
+                    raise ValueError(
+                        f"Duplicate tar member in {Path(archive).name}: {member.name!r}; "
+                        f"previous(type={previous.type!r}, linkname={previous.linkname!r}, size={previous.size}); "
+                        f"current(type={member.type!r}, linkname={member.linkname!r}, size={member.size})")
+                seen[member.name] = member
                 package.extract(member, destination, filter="data")
     return destination
 
@@ -467,17 +471,25 @@ def validate_current_native_source(entry, container, run_metadata, job, metadata
     source = os.environ.get("GITHUB_SHA", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    checks = (bool(repository), container["repository"].lower() == repository.lower(),
-              str(run_metadata.get("id")) == os.environ.get("GITHUB_RUN_ID"),
-              HEX40.fullmatch(source) is not None, entry.get("sourceSha") == source,
-              type(entry.get("runAttempt")) is int and entry["runAttempt"] > 0,
-              str(entry.get("runAttempt")) == attempt,
-              run_metadata.get("run_attempt") == entry.get("runAttempt"),
-              job.get("run_attempt") == entry.get("runAttempt"),
-              run_metadata.get("event") == event_name,
-              run_metadata.get("status") in ("in_progress", "completed"))
-    if not all(checks):
-        raise RuntimeError("Reusable native input is not from this authenticated application run/source/attempt")
+    checks = {
+        "repository_present": bool(repository),
+        "repository_matches": container["repository"].lower() == repository.lower(),
+        "run_id_matches": str(run_metadata.get("id")) == os.environ.get("GITHUB_RUN_ID"),
+        "source_sha_valid": HEX40.fullmatch(source) is not None,
+        "source_sha_matches": entry.get("sourceSha") == source,
+        "run_attempt_positive_integer": type(entry.get("runAttempt")) is int and entry["runAttempt"] > 0,
+        "environment_attempt_matches": str(entry.get("runAttempt")) == attempt,
+        "run_api_attempt_matches": run_metadata.get("run_attempt") == entry.get("runAttempt"),
+        "producer_attempt_matches": job.get("run_attempt") == entry.get("runAttempt"),
+        "event_matches": run_metadata.get("event") == event_name,
+        # GitHub may report the current parent as queued while the authenticated
+        # reusable producer job is already complete. Producer identity/conclusion
+        # and every run/attempt binding are checked independently below.
+        "run_status_current": run_metadata.get("status") in ("queued", "in_progress", "completed"),
+    }
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    if failed_checks:
+        raise RuntimeError("Reusable native input failed authenticated checks: " + ", ".join(failed_checks))
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError) as error:
@@ -632,6 +644,14 @@ def one_root(path):
     return children[0]
 
 
+def record_protected_source_diff(context, name, phase):
+    report = f"protected-source-diff-{phase}-{Path(name).stem}"
+    try:
+        context.command(["git", "diff", "--no-ext-diff", "--", name], report)
+    except Exception as error:
+        print(f"Could not record protected source diff for {name}: {redact(str(error))}", file=sys.stderr)
+
+
 def stage(context):
     core = ROOT.parent / "qflistudio-core"
     if context.git_head(core) != context.lock["core"]["commit"]:
@@ -773,6 +793,7 @@ def build(context):
         }
     for name, expected in context.manifest.get("protectedSources", {}).items():
         if digest(ROOT / name) != expected:
+            record_protected_source_diff(context, name, "build")
             raise RuntimeError(f"Build unexpectedly changed protected source: {name}")
     context.manifest["built"] = True
     context.save()
@@ -920,11 +941,17 @@ def android_application_id(badging):
 
 def inspect_zip_entries(package, label):
     infos = package.infolist()
-    names = [info.filename for info in infos]
+    names = []
+    for info in infos:
+        raw_name = getattr(info, "orig_filename", None)
+        name = info.filename
+        if not isinstance(raw_name, str) or raw_name != name:
+            raise RuntimeError(
+                f"Unsafe archive entry in {label}: raw name {raw_name!r} normalized to {name!r}")
+        names.append(raw_name)
     if len(names) != len(set(names)):
         raise RuntimeError(f"Duplicate entries in {label}")
-    for info in infos:
-        name = info.filename
+    for info, name in zip(infos, names):
         trimmed = name[:-1] if name.endswith("/") else name
         if not trimmed or any(part in ("", ".", "..") for part in trimmed.split("/")):
             raise RuntimeError(f"Unsafe archive entry in {label}: {name}")
@@ -1399,6 +1426,7 @@ def inspect(context):
             linux_installer(context, bundle, temporary / (base + ".deb"), version, build_number)
     for name, expected in context.manifest.get("protectedSources", {}).items():
         if digest(ROOT / name) != expected:
+            record_protected_source_diff(context, name, "inspect")
             raise RuntimeError(f"Inspection detected a changed Xcode project: {name}")
     files = list(temporary.iterdir())
     if not files or any(not p.is_file() or p.stat().st_size == 0 for p in files):
@@ -1457,6 +1485,7 @@ def finalize(context, job_status):
                     raise RuntimeError("Package changed after inspection")
             for name, expected in context.manifest.get("protectedSources", {}).items():
                 if digest(ROOT / name) != expected:
+                    record_protected_source_diff(context, name, "finalize")
                     raise RuntimeError(f"Protected Xcode project changed: {name}")
         else:
             raise RuntimeError(f"Application package is incomplete (job={job_status}, inspection={context.manifest.get('inspectionComplete', False)})")
@@ -1470,7 +1499,10 @@ def finalize(context, job_status):
     shutil.copy2(context.lock_path, context.reports / "app_inputs.used.lock.json")
     context.save()
     write_checksums(context.output)
-    verify_checksums(context.output)
+    verified_files = verify_checksums(context.output)
+    package_paths = {entry["path"] for entry in context.manifest["packages"]}
+    if not package_paths <= verified_files:
+        raise RuntimeError("Final checksum verification omitted application package inventory")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(f"### {context.artifact}\n\nInspected CI package, not device acceptance.\n\nSigning: `{SIGNING[context.platform]}`.\n\n")
@@ -1480,6 +1512,18 @@ def finalize(context, job_status):
                 stream.write(f"- `{entry['path']}` — SHA-256 `{entry['sha256']}`\n")
             if context.platform == "macos":
                 stream.write(f"\nRequires macOS {context.manifest['macos']['appliedDeploymentTarget']} or later. Not notarized.\n")
+    github = context.manifest["github"]
+    package_receipt = {
+        "schema": 1,
+        "artifact": context.manifest["artifact"],
+        "platform": context.manifest["platform"],
+        "sourceCommit": context.manifest["sourceCommit"],
+        "coreCommit": context.manifest["core"]["commit"],
+        "runId": github["runId"],
+        "runAttempt": github["runAttempt"],
+        "packages": [dict(entry) for entry in context.manifest["packages"]],
+    }
+    print("QFLI_PACKAGE_RECEIPT " + json.dumps(package_receipt, separators=(",", ":"), ensure_ascii=False), flush=True)
     return context.manifest
 
 

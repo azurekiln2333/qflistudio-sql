@@ -195,7 +195,7 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
         artifacts = [item for item in artifacts if item["name"] != missing]
         if commit is ...:
             commit = {"sha": environment["GITHUB_SHA"], "parents": [
-                {"sha": self.BASE_SHA}, {"sha": artifact["workflow_run"]["head_sha"]}]}
+                {"sha": self.BASE_SHA}, {"sha": run["head_sha"]}]}
         prefix = f"repos/{lock['nativeArtifacts']['repository']}"
         run_path = f"{prefix}/actions/runs/1"
         commit_path = f"{prefix}/git/commits/{environment['GITHUB_SHA']}"
@@ -233,6 +233,86 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
         for record in report["artifacts"].values():
             self.assertEqual((record["sourceSha"], record["headSha"], record["runId"], record["runAttempt"]),
                              (entry["sourceSha"], entry["headSha"], 1, 2))
+
+    def test_queued_parent_accepts_authenticated_provenance_for_each_event(self):
+        for event_name in ("pull_request", "push", "workflow_dispatch"):
+            fixture = self.fixture(event_name)
+            fixture[1]["status"] = "queued"
+            with self.subTest(event=event_name):
+                report = self.resolve(fixture)
+            self.assertEqual(report["headSha"], fixture[1]["head_sha"])
+            self.assertEqual(report["sourceSha"], fixture[5]["GITHUB_SHA"])
+            self.assertEqual(report["runAttempt"], 2)
+            self.assertEqual(set(report["artifacts"]),
+                             {"native-android-arm64-v8a", "native-android-x86_64"})
+            for record in report["artifacts"].values():
+                self.assertEqual((record["runId"], record["runAttempt"], record["sourceSha"], record["headSha"]),
+                                 (1, 2, report["sourceSha"], report["headSha"]))
+
+    def test_queued_parent_does_not_bypass_source_and_event_identity(self):
+        cases = (("run", "head_sha", "d" * 40),
+                 ("run", "id", 2),
+                 ("run", "run_attempt", 1),
+                 ("run", "repository", {"full_name": "foreign/repository"}),
+                 ("run", "path", ".github/workflows/native-build.yml"),
+                 ("event", "repository", {"full_name": "foreign/repository"}),
+                 ("event", "number", 8),
+                 ("pr", "base", {"sha": "d" * 40}),
+                 ("pr", "head", {"sha": "d" * 40}),
+                 ("env", "GITHUB_REF", "refs/pull/8/merge"))
+        for section, key, value in cases:
+            fixture = self.fixture()
+            fixture[1]["status"] = "queued"
+            target = {"run": fixture[1], "event": fixture[4], "pr": fixture[4]["pull_request"],
+                      "env": fixture[5]}[section]
+            target[key] = value
+            with self.subTest(section=section, key=key), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+        with self.assertRaisesRegex(resolver.ResolutionError, "source checkout"):
+            fixture = self.fixture()
+            fixture[1]["status"] = "queued"
+            self.resolve(fixture, checkout="d" * 40)
+        fixture = self.fixture()
+        fixture[1]["status"] = "queued"
+        with self.assertRaisesRegex(resolver.ResolutionError, "built merge commit"):
+            self.resolve(fixture, commit={"sha": "c" * 40, "parents": [
+                {"sha": "a" * 40}, {"sha": self.BASE_SHA}]})
+
+    def test_only_queued_in_progress_or_completed_parent_statuses_are_allowed(self):
+        for status in (None, "", "pending", "waiting", "requested", "cancelled"):
+            fixture = self.fixture()
+            fixture[1]["status"] = status
+            with self.subTest(status=status), self.assertRaisesRegex(resolver.ResolutionError, "identity mismatch"):
+                self.resolve(fixture)
+
+    def test_queued_parent_does_not_bypass_completed_producer_attempt(self):
+        for change in (("status", "in_progress"), ("conclusion", "failure"), ("run_id", 2),
+                       ("run_attempt", 1), ("labels", ["self-hosted"]),
+                       ("name", "Other parent / Android native (arm64-v8a)")):
+            fixture = self.fixture()
+            fixture[1]["status"] = "queued"
+            fixture[2][change[0]] = change[1]
+            with self.subTest(change=change), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+
+    def test_queued_parent_does_not_bypass_artifact_identity_or_digest(self):
+        for section, key, value in (("workflow_run", "id", 2),
+                                    ("workflow_run", "head_sha", "d" * 40),
+                                    ("artifact", "digest", "sha256:not-a-digest"),
+                                    ("artifact", "expired", True),
+                                    ("artifact", "created_at", "2026-11-27T00:59:59Z")):
+            fixture = self.fixture()
+            fixture[1]["status"] = "queued"
+            target = fixture[3] if section == "artifact" else fixture[3][section]
+            target[key] = value
+            with self.subTest(section=section, key=key), self.assertRaises(resolver.ResolutionError):
+                self.resolve(fixture)
+
+    def test_queued_parent_does_not_bypass_missing_supported_artifacts(self):
+        fixture = self.fixture()
+        fixture[1]["status"] = "queued"
+        with self.assertRaisesRegex(resolver.ResolutionError, "native-android-x86_64"):
+            self.resolve(fixture, missing="native-android-x86_64")
 
     def test_current_run_requires_both_supported_android_artifacts(self):
         with self.assertRaisesRegex(resolver.ResolutionError, "native-android-x86_64"):

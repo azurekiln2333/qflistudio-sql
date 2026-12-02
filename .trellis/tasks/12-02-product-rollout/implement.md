@@ -123,12 +123,51 @@ main worktree was detached and moved intact into
 E:/MyNewProjects/Temp/ARecyclerBin/qflistudio-sql-claude-rules-20261202.
 The primary feature worktree, README worktree and user icon/ remain preserved.
 
+Hosted checkpoint b0abbc27963b8f56787e892cf6e67d0503db863c:
+
+- Cloud run 46826925995 succeeded: 94 Python contracts, workflow lint, zero
+  Flutter analysis issues, 268 Flutter passes and 34 skips.
+- Native run 46826926001 succeeded with all six jobs successful.
+- App run 46826925964 built PR merge source
+  017fd82faaa93df8f213252fa6057a26584d962e, with ordered parents main
+  88fc4623530d8966422212b32b985927c61a35e2 and this feature head.
+  Its same-run producers and handoff 143309172601 succeeded. Resolver
+  143309254795 succeeded and every app row verified candidate checksum
+  e739d8713f3c7c02e4280894c24199ff21b4b203ffbd7f813ed9e402f457f214.
+- Windows job 143309344820 failed its raw backslash ZIP fixture. Python's
+  Windows ZIP reader normalizes filename while preserving orig_filename.
+  The repair must validate original spelling and exercise actual raw bytes.
+- Mobile stage rejected a valid current run while its API aggregate was
+  queued. Selected producers remained completed/success with attempt 1.
+  Keep all immutable source and producer bindings while admitting this state.
+- Linux 143309344972 and both macOS jobs rejected a duplicate tar member.
+  Existing logs omit member identity/type; preserve the rejection and add
+  precise hosted diagnostics before changing extraction policy.
+- iOS 143309344819 produced an unsigned archive, then failed because the
+  build changed ios/Runner.xcodeproj/project.pbxproj. Preserve the source
+  guard and emit the exact hosted diff before selecting a repair.
+- Package hash evidence must be emitted after successful final verification
+  into gh-readable logs. Artifact API digests are archive hashes; they cannot
+  substitute for APK/HAP/APP byte hashes. No package acceptance is recorded.
+
 ## Deferred approved work
 
 The separate cross-app toolchain request follows this rollout. Its source is
 ../qflistudio-next/.trellis/tasks/12-02-cross-app-toolchains/prd.md, section 4.
 SQL owns an Android toolchain module/artifact, OHOS receiver integration and
-truthful SQL-query capability declarations. Implementation waits for the
-explicit contract-freeze notification from next owner w6D:p1. Read-only research
-is allowed before that notification. Do not add toolchain delivery to this
-rollout's acceptance or implement guessed metadata/protocol fields.
+truthful SQL-query capability declarations. Next froze the contract at
+8be1e97651bd7a3ebd64e1ef2018bd5328b8ee5c; SQL acknowledged it to w6D:p1.
+Read design.md, implement.md and research/capability-matrix.md at that revision
+before the separate implementation task. Rollout remains first.
+
+The producer is app-build.yml, artifact qfli-toolchain-sql-android, selecting
+packages/qfli-toolchain-sql-*-android-arm64-x64.apk. The new universal APK uses
+com.azurekiln.qfli.sql.toolchain and a real PIE driver, preserving both app IDs.
+Next confirmed one query descriptor and one engine token per platform:
+engine=sqlite requires options.engine=sqlite; reject mysql, and select
+statement/script only from queryModes. This needs no schema change.
+Core's green codec/catalog/shared receiver SHA is pending. Next owns the hosted
+caller-UID execution gate; central release owns signing and final immutable
+receipt validation. Wrappers and packaging can proceed after rollout, while
+Core integration waits for its published green commit. Do not conflate this
+separate delivery with rollout acceptance.

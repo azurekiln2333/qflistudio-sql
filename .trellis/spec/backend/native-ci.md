@@ -172,6 +172,18 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   install(DIRECTORY) uses USE_SOURCE_PERMISSIONS to keep executable bits.
 - Artifact layout: packages/, reports/, licenses/, manifest.json, SHA256SUMS.
   The package moves into packages/ only after inspection passes.
+- Inspect raw ZIP member spelling through `ZipInfo.orig_filename` before
+  using `filename`. Reject normalization, including Windows backslashes and
+  NUL truncation, then apply duplicate, traversal and symlink checks. Hosted
+  fixtures must create raw malformed ZIP names; a platform ZIP writer can
+  otherwise normalize away the unsafe input before the validator sees it.
+- After final checksum verification, print one `QFLI_PACKAGE_RECEIPT ` JSON
+  line: `schema:1`, artifact, platform, sourceCommit, coreCommit, runId,
+  runAttempt and the verified packages array of path/size/sha256 records.
+  Run identity retains the manifest's string values. Do not emit a success
+  receipt when inspection or checksum verification fails. Read this evidence
+  through gh job logs; the Actions artifact API digest describes the archive,
+  not an individual APK/HAP/APP. Keep job summaries alongside the log receipt.
 - App package artifacts retain `${{ matrix.artifact }}`. App logs use
   `logs-${{ matrix.artifact }}`, so the release selector `app-android-*` matches
   both supported APK artifacts and excludes logs. This naming change does not
@@ -220,6 +232,13 @@ omissions, unsafe members, exact nested HAP bytes and two-package checksums.
 Reject local wrapper precedence and stale/missing/ambiguous APP outputs before
 publication. Preserve the standalone immutable-input-lock test when adding
 fixtures. Never execute these fixtures on a developer machine.
+
+Run the app helper suite on hosted Windows/macOS and Linux. Round-trip raw ZIP
+member bytes and assert the original name survives until validation. Capture
+successful finalization stdout and bind each receipt hash/size to the actual
+fixture package. Changed or missing packages and checksum failures emit no
+successful receipt. Preserve fail-closed tar and protected Xcode checks; a
+diagnostic message does not authorize accepting a duplicate or changed file.
 
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.

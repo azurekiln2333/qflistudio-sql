@@ -129,7 +129,7 @@ def current_app_source(run: dict, repository: str, run_id: int) -> tuple[str, in
             or not re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha", "")))
             or not re.fullmatch(r"[1-9][0-9]*", attempt_text)
             or run.get("run_attempt") != int(attempt_text)
-            or run.get("status") not in {"in_progress", "completed"}):
+            or run.get("status") not in {"queued", "in_progress", "completed"}):
         raise ResolutionError("Current application run/repository/revision/attempt identity mismatch.")
     event_name = os.environ.get("GITHUB_EVENT_NAME")
     if run.get("event") != event_name:

@@ -32,7 +32,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("android", "ios", "ohos", "linux", "windows", "macos")
-ANDROID_TARGETS = {"armeabi-v7a": "android-arm", "arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+ANDROID_TARGETS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
 MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "arm64": (2, 183), "x86_64": (2, 62), "x64": (2, 62)}
 SIGNING = {
     "android": "debug_key_for_testing_not_store_release",

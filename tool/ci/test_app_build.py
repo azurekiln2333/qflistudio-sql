@@ -27,7 +27,7 @@ class AppBuildContractTests(unittest.TestCase):
     def test_plan_covers_all_requested_platforms_and_android_abis(self):
         matrix = app_build.plan()
         rows = {(row["platform"], row["arch"], row["runner"]) for row in matrix["include"]}
-        self.assertEqual({"armeabi-v7a", "arm64-v8a", "x86_64"},
+        self.assertEqual({"arm64-v8a", "x86_64"},
                          {arch for platform, arch, _ in rows if platform == "android"})
         self.assertIn(("ios", "arm64", "macos-15"), rows)
         self.assertIn(("ohos", "arm64", "ubuntu-24.04"), rows)
@@ -39,7 +39,7 @@ class AppBuildContractTests(unittest.TestCase):
     def test_plan_filter_is_single_platform(self):
         matrix = app_build.plan("android")
         self.assertEqual({"android"}, {row["platform"] for row in matrix["include"]})
-        self.assertEqual({"app-android-armeabi-v7a", "app-android-arm64-v8a", "app-android-x86_64"},
+        self.assertEqual({"app-android-arm64-v8a", "app-android-x86_64"},
                          {row["artifact"] for row in matrix["include"]})
         self.assertEqual({"ios"}, {row["platform"] for row in app_build.plan("ios")["include"]})
 

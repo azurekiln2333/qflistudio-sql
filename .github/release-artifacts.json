@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "branch": "main",
+  "android": {
+    "workflow": "app-build.yml",
+    "artifact": "app-android-*",
+    "files": ["packages/*.apk"],
+    "applicationId": "com.azurekiln.qfli.sqlab"
+  },
+  "ohos": {
+    "workflow": "app-build.yml",
+    "artifact": "app-ohos-arm64",
+    "bundleName": "com.azurekiln.qfli.sql",
+    "hap": ["packages/*.hap"],
+    "app": ["packages/*.app"]
+  }
+}

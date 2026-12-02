@@ -25,6 +25,13 @@ class ResolutionError(RuntimeError):
     """An input cannot be resolved without weakening its trust anchor."""
 
 
+NATIVE_TARGET_ARTIFACTS = {
+    "all": ("native-android-arm64-v8a", "native-android-x86_64", "native-ohos-arm64"),
+    "android": ("native-android-arm64-v8a", "native-android-x86_64"),
+    "ohos": ("native-ohos-arm64",),
+}
+
+
 def require_hosted_runner() -> None:
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise ResolutionError("Input resolution is allowed only on GitHub-hosted Actions runners.")
@@ -181,10 +188,14 @@ def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool
         raise ResolutionError("Ambiguous duplicate native artifacts; start a fresh run.")
     records = {}
     missing = []
-    for name in native["artifacts"]:
-        if (target == "none" or (target == "android" and not name.startswith("native-android-"))
-                or (target == "ohos" and name != "native-ohos-arm64")):
-            continue
+    # Historical locks retain unsupported targets; they do not define required producers.
+    if target == "none":
+        required_names = ()
+    elif target == "available" or target in NATIVE_TARGET_ARTIFACTS:
+        required_names = NATIVE_TARGET_ARTIFACTS["all" if target == "available" else target]
+    else:
+        raise ResolutionError(f"Unsupported native target: {target}")
+    for name in required_names:
         artifact = by_name.get(name)
         if artifact is None:
             missing.append(name)

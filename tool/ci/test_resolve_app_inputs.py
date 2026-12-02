@@ -56,7 +56,9 @@ class ResolverTests(unittest.TestCase):
 
     def fixture(self):
         sha = "a" * 40
-        lock = {"nativeArtifacts": {"repository": "azurekiln2333/qflistudio-sql", "runId": 1, "artifacts": {"native-android-arm64-v8a": {"id": None}, "native-android-armeabi-v7a": {"id": None}}}}
+        lock = {"nativeArtifacts": {"repository": "azurekiln2333/qflistudio-sql", "runId": 1, "artifacts": {
+            "native-android-arm64-v8a": {"id": None}, "native-android-x86_64": {"id": None},
+            "native-ohos-arm64": {"id": None}, "native-android-armeabi-v7a": {"id": None}}}}
         run = {"status": "completed", "conclusion": "failure", "path": ".github/workflows/native-build.yml", "head_sha": sha, "html_url": "https://github.com/azurekiln2333/qflistudio-sql/actions/runs/1"}
         job = {"name": "Android native (arm64-v8a)", "conclusion": "success", "id": 100, "labels": ["ubuntu-24.04"], "runner_name": "GitHub Actions 1"}
         artifact = {"name": "native-android-arm64-v8a", "id": 200, "size_in_bytes": 50, "digest": "sha256:" + "b" * 64, "expires_at": "2099-01-01T00:00:00Z", "expired": False, "workflow_run": {"head_sha": sha}}
@@ -68,13 +70,69 @@ class ResolverTests(unittest.TestCase):
             report = resolver.resolve_native(lock, 1, "available")
         self.assertEqual(report["aggregateConclusion"], "failure")
         self.assertEqual(lock["nativeArtifacts"]["artifacts"]["native-android-arm64-v8a"]["id"], 200)
-        self.assertEqual(report["missing"], ["native-android-armeabi-v7a"])
+        self.assertEqual(report["missing"], ["native-android-x86_64", "native-ohos-arm64"])
+        self.assertEqual(lock["nativeArtifacts"]["artifacts"]["native-android-armeabi-v7a"], {"id": None})
 
-    def test_required_v7a_cannot_silently_skip_missing_artifact(self):
+    def complete_fixture(self):
         lock, run, job, artifact = self.fixture()
-        with patch.object(resolver, "github_json", return_value=run), patch.object(resolver, "github_pages", side_effect=[[job], [artifact]]):
-            with self.assertRaisesRegex(resolver.ResolutionError, "armeabi-v7a"):
+        jobs = [job, dict(job, id=101, name="Android native (x86_64)"),
+                dict(job, id=102, name="OHOS native (arm64)")]
+        artifacts = [artifact, dict(artifact, id=201, name="native-android-x86_64"),
+                     dict(artifact, id=202, name="native-ohos-arm64")]
+        return lock, run, jobs, artifacts
+
+    def test_required_targets_exclude_historical_armv7_and_preserve_receipts(self):
+        targets = {"android": {"native-android-arm64-v8a", "native-android-x86_64"},
+                   "ohos": {"native-ohos-arm64"}}
+        targets["all"] = targets["android"] | targets["ohos"]
+        for target, expected in targets.items():
+            lock, run, jobs, artifacts = self.complete_fixture()
+            historical = copy.deepcopy(lock["nativeArtifacts"]["artifacts"]["native-android-armeabi-v7a"])
+            artifacts.append({"name": "native-android-armeabi-v7a", "expired": False})
+            jobs.append(dict(jobs[0], id=103, name="Android native (armeabi-v7a)", conclusion="failure"))
+            with self.subTest(target=target), patch.object(resolver, "github_json", return_value=run), \
+                    patch.object(resolver, "github_pages", side_effect=[jobs, artifacts]):
+                report = resolver.resolve_native(lock, 1, target)
+            self.assertEqual(set(report["artifacts"]), expected)
+            self.assertEqual(report["missing"], [])
+            self.assertEqual(lock["nativeArtifacts"]["artifacts"]["native-android-armeabi-v7a"], historical)
+            for name in expected:
+                entry = report["artifacts"][name]
+                self.assertEqual(entry["headSha"], run["head_sha"])
+                self.assertEqual(entry["runId"], 1)
+                self.assertEqual(entry["producerJobId"], jobs[[a["name"] for a in artifacts].index(name)]["id"])
+
+    def test_every_supported_producer_artifact_is_required(self):
+        targets = {"android": ("native-android-arm64-v8a", "native-android-x86_64"),
+                   "ohos": ("native-ohos-arm64",)}
+        targets["all"] = targets["android"] + targets["ohos"]
+        for target, required in targets.items():
+            for missing in required:
+                lock, run, jobs, artifacts = self.complete_fixture()
+                available = [artifact for artifact in artifacts if artifact["name"] != missing]
+                with self.subTest(target=target, missing=missing), patch.object(resolver, "github_json", return_value=run), \
+                        patch.object(resolver, "github_pages", side_effect=[jobs, available]):
+                    with self.assertRaisesRegex(resolver.ResolutionError, missing):
+                        resolver.resolve_native(lock, 1, target)
+                self.assertIsNone(lock["nativeArtifacts"]["artifacts"][missing]["id"])
+
+    def test_required_producer_cannot_disappear_with_a_removed_lock_entry(self):
+        lock, run, jobs, artifacts = self.complete_fixture()
+        del lock["nativeArtifacts"]["artifacts"]["native-android-x86_64"]
+        artifacts = [artifact for artifact in artifacts if artifact["name"] != "native-android-x86_64"]
+        with patch.object(resolver, "github_json", return_value=run), \
+                patch.object(resolver, "github_pages", side_effect=[jobs, artifacts]):
+            with self.assertRaisesRegex(resolver.ResolutionError, "native-android-x86_64"):
                 resolver.resolve_native(lock, 1, "android")
+
+    def test_each_supported_failed_producer_is_rejected(self):
+        for index in range(3):
+            lock, run, jobs, artifacts = self.complete_fixture()
+            jobs[index]["conclusion"] = "failure"
+            with self.subTest(producer=jobs[index]["name"]), patch.object(resolver, "github_json", return_value=run), \
+                    patch.object(resolver, "github_pages", side_effect=[jobs, artifacts]):
+                with self.assertRaisesRegex(resolver.ResolutionError, "producer"):
+                    resolver.resolve_native(lock, 1, "all")
 
     def test_failed_producer_is_rejected(self):
         lock, run, job, artifact = self.fixture()
@@ -106,7 +164,8 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
             source = head
         repository = "azurekiln2333/qflistudio-sql"
         name = "native-android-arm64-v8a"
-        lock = {"nativeArtifacts": {"repository": repository, "runId": 1, "artifacts": {name: {"id": None}}}}
+        lock = {"nativeArtifacts": {"repository": repository, "runId": 1, "artifacts": {
+            name: {"id": None}, "native-android-x86_64": {"id": None}}}}
         run = {"id": 1, "run_attempt": 2, "status": "in_progress", "conclusion": None,
                "path": ".github/workflows/app-build.yml", "head_sha": head, "event": event_name,
                "repository": {"full_name": repository}, "html_url": "https://github.com/fixture/actions/runs/1"}
@@ -123,11 +182,15 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
                        "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": "event.json"}
         return lock, run, job, artifact, event, environment
 
-    def resolve(self, fixture, *, checkout=None, duplicate=False):
+    def resolve(self, fixture, *, checkout=None, duplicate=False, missing=None):
         lock, run, job, artifact, event, environment = fixture
-        artifacts = [artifact, copy.deepcopy(artifact)] if duplicate else [artifact]
+        jobs = [job, dict(job, id=101, name="Fresh native inputs / Android native (x86_64)")]
+        artifacts = [artifact, dict(artifact, id=201, name="native-android-x86_64")]
+        if duplicate:
+            artifacts.append(copy.deepcopy(artifact))
+        artifacts = [item for item in artifacts if item["name"] != missing]
         with patch.dict(os.environ, environment, clear=True), patch.object(resolver, "github_json", return_value=run), \
-                patch.object(resolver, "github_pages", side_effect=[[job], artifacts]), \
+                patch.object(resolver, "github_pages", side_effect=[jobs, artifacts]), \
                 patch.object(resolver.Path, "read_text", return_value=json.dumps(event)), \
                 patch.object(resolver.subprocess, "check_output", return_value=checkout or environment["GITHUB_SHA"]):
             return resolver.resolve_native(lock, 1, "android", allow_current_run=True)
@@ -141,6 +204,14 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
         self.assertEqual(entry["headSha"], fixture[1]["head_sha"])
         self.assertEqual(entry["runAttempt"], 2)
         self.assertEqual(report["sourceSha"], entry["sourceSha"])
+        self.assertEqual(set(report["artifacts"]), {"native-android-arm64-v8a", "native-android-x86_64"})
+        for record in report["artifacts"].values():
+            self.assertEqual((record["sourceSha"], record["headSha"], record["runId"], record["runAttempt"]),
+                             (entry["sourceSha"], entry["headSha"], 1, 2))
+
+    def test_current_run_requires_both_supported_android_artifacts(self):
+        with self.assertRaisesRegex(resolver.ResolutionError, "native-android-x86_64"):
+            self.resolve(self.fixture(), missing="native-android-x86_64")
 
     def test_push_and_dispatch_bind_api_head_to_checkout(self):
         for event_name in ("push", "workflow_dispatch"):

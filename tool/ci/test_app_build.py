@@ -589,37 +589,157 @@ class NativeProvenanceTests(unittest.TestCase):
         fixture["job"]["name"] = "Fresh native inputs / Android native (arm64-v8a)"
         payload = {"repository": {"full_name": fixture["container"]["repository"]},
                    "after": source,
-                   "pull_request": {"head": {"sha": fixture["entry"]["headSha"]},
+                   "number": 17 if event_name == "pull_request" else None,
+                   "pull_request": {"number": 17,
+                                    "base": {"sha": "d" * 40},
+                                    "head": {"sha": fixture["entry"]["headSha"]},
                                     "merge_commit_sha": source}}
+        if event_name != "pull_request":
+            payload.pop("number")
+            payload.pop("pull_request")
+        commit = {"sha": source, "parents": [{"sha": "d" * 40},
+                                                  {"sha": fixture["entry"]["headSha"]}]}
         with tempfile.TemporaryDirectory() as temporary:
             event_path = Path(temporary) / "event.json"
             event_path.write_text(json.dumps(payload), encoding="utf-8")
             env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
                    "GITHUB_REPOSITORY": fixture["container"]["repository"], "GITHUB_RUN_ID": "100",
                    "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": source,
-                   "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path)}
-            with mock.patch.dict(os.environ, env, clear=False):
+                   "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_REF": "refs/pull/17/merge" if event_name == "pull_request" else "refs/heads/main"}
+            with mock.patch.dict(os.environ, env, clear=False), \
+                    mock.patch.object(app_build, "api", return_value=commit) as api_mock, \
+                    mock.patch.object(app_build.subprocess, "check_output", return_value=source) as checkout_mock:
+                fixture["api_mock"] = api_mock
+                fixture["checkout_mock"] = checkout_mock
+                fixture["commit"] = commit
                 yield fixture, payload, event_path
 
     def test_successful_producer_in_failed_historical_aggregate_is_accepted(self):
         fixture = self.native_fixture()
         self.assertEqual(fixture["entry"]["headSha"], self.validate(fixture))
 
-    def test_current_push_and_dispatch_parent_are_accepted(self):
+    def test_current_pr_accepts_missing_or_stale_advisory_merge_metadata(self):
+        for metadata in (None, "d" * 40, "missing"):
+            with self.subTest(merge_commit_sha=metadata), self.current_parent("pull_request") as (fixture, payload, path):
+                if metadata == "missing":
+                    payload["pull_request"].pop("merge_commit_sha")
+                else:
+                    payload["pull_request"]["merge_commit_sha"] = metadata
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(fixture["entry"]["sourceSha"], self.validate(fixture))
+                self.assertNotEqual(fixture["entry"]["headSha"], fixture["entry"]["sourceSha"])
+                manifest = {"target": fixture["name"], "commit": fixture["entry"]["sourceSha"], "runId": "100"}
+                app_build.validate_native_manifest(
+                    fixture["name"], fixture["entry"], manifest, fixture["entry"]["sourceSha"])
+                manifest["commit"] = fixture["entry"]["headSha"]
+                with self.assertRaisesRegex(RuntimeError, "build source"):
+                    app_build.validate_native_manifest(
+                        fixture["name"], fixture["entry"], manifest, fixture["entry"]["sourceSha"])
+                fixture["api_mock"].assert_called_once_with(
+                    f"repos/{fixture['container']['repository']}/git/commits/{fixture['entry']['sourceSha']}")
+                fixture["checkout_mock"].assert_called_once_with(["git", "rev-parse", "HEAD"], cwd=app_build.ROOT, text=True)
+
+    def test_current_push_and_dispatch_do_not_fetch_commit_api(self):
         for event_name in ("push", "workflow_dispatch"):
             with self.subTest(event=event_name), self.current_parent(event_name) as (fixture, _, _):
                 self.assertEqual(fixture["entry"]["sourceSha"], self.validate(fixture))
+                fixture["api_mock"].assert_not_called()
+                fixture["checkout_mock"].assert_called_once()
 
-    def test_current_pr_parent_keeps_api_head_and_merge_build_source_distinct(self):
-        with self.current_parent("pull_request") as (fixture, _, _):
-            self.assertNotEqual(fixture["entry"]["headSha"], fixture["entry"]["sourceSha"])
-            self.assertEqual(fixture["entry"]["sourceSha"], self.validate(fixture))
-            manifest = {"target": fixture["name"], "commit": fixture["entry"]["sourceSha"], "runId": "100"}
-            # The producer manifest has no runAttempt; API and timestamp evidence binds the attempt.
-            app_build.validate_native_manifest(fixture["name"], fixture["entry"], manifest, self.validate(fixture))
-            manifest["commit"] = fixture["entry"]["headSha"]
-            with self.assertRaisesRegex(RuntimeError, "build source"):
-                app_build.validate_native_manifest(fixture["name"], fixture["entry"], manifest, self.validate(fixture))
+    def test_current_pr_rejects_wrong_event_identity_or_commit_provenance(self):
+        cases = ("repository", "event", "pull_request", "head_object", "base_object",
+                 "head_sha", "base_sha", "number_bool", "number_zero", "number_string",
+                 "missing_number", "pull_request_number", "missing_pull_request_number",
+                 "boolean_pull_request_number", "string_pull_request_number",
+                 "head_sha_mismatch", "base_sha_mismatch", "ref", "missing_ref", "commit_sha", "commit_none", "commit_list",
+                 "parents_none", "parents_short", "parents_extra", "parent_order",
+                 "parent_non_dict", "parent_sha", "api_error")
+        for field in cases:
+            with self.subTest(field=field), self.current_parent("pull_request") as (fixture, payload, path):
+                if field == "repository":
+                    payload["repository"] = None
+                elif field == "event":
+                    payload = []
+                elif field == "pull_request":
+                    payload["pull_request"] = None
+                elif field == "head_object":
+                    payload["pull_request"]["head"] = None
+                elif field == "base_object":
+                    payload["pull_request"]["base"] = []
+                elif field == "head_sha":
+                    payload["pull_request"]["head"]["sha"] = "A" * 40
+                elif field == "base_sha":
+                    payload["pull_request"]["base"]["sha"] = 123
+                elif field == "number_bool":
+                    payload["number"] = True
+                elif field == "number_zero":
+                    payload["number"] = 0
+                elif field == "number_string":
+                    payload["number"] = "17"
+                elif field == "missing_number":
+                    payload.pop("number")
+                elif field == "pull_request_number":
+                    payload["pull_request"]["number"] = 18
+                elif field == "missing_pull_request_number":
+                    payload["pull_request"].pop("number")
+                elif field == "boolean_pull_request_number":
+                    payload["pull_request"]["number"] = True
+                elif field == "string_pull_request_number":
+                    payload["pull_request"]["number"] = "17"
+                elif field == "head_sha_mismatch":
+                    payload["pull_request"]["head"]["sha"] = "e" * 40
+                elif field == "base_sha_mismatch":
+                    payload["pull_request"]["base"]["sha"] = "e" * 40
+                elif field == "ref":
+                    with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/18/merge"}, clear=False):
+                        path.write_text(json.dumps(payload), encoding="utf-8")
+                        with self.assertRaises(RuntimeError):
+                            self.validate(fixture)
+                    continue
+                elif field == "missing_ref":
+                    with mock.patch.dict(os.environ):
+                        os.environ.pop("GITHUB_REF", None)
+                        path.write_text(json.dumps(payload), encoding="utf-8")
+                        with self.assertRaises(RuntimeError):
+                            self.validate(fixture)
+                    continue
+                elif field == "commit_sha":
+                    fixture["commit"]["sha"] = "e" * 40
+                elif field == "commit_none":
+                    fixture["api_mock"].return_value = None
+                elif field == "commit_list":
+                    fixture["api_mock"].return_value = []
+                elif field == "parents_none":
+                    fixture["commit"]["parents"] = None
+                elif field == "parents_short":
+                    fixture["commit"]["parents"] = [{"sha": "d" * 40}]
+                elif field == "parents_extra":
+                    fixture["commit"]["parents"].append({"sha": "e" * 40})
+                elif field == "parent_order":
+                    fixture["commit"]["parents"].reverse()
+                elif field == "parent_non_dict":
+                    fixture["commit"]["parents"][0] = "d" * 40
+                elif field == "parent_sha":
+                    fixture["commit"]["parents"][1]["sha"] = None
+                else:
+                    fixture["api_mock"].side_effect = OSError("commit API unavailable")
+                    payload["pull_request"]["merge_commit_sha"] = fixture["entry"]["sourceSha"]
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(OSError, "commit API unavailable"):
+                        self.validate(fixture)
+                    continue
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaises(RuntimeError):
+                    self.validate(fixture)
+
+    def test_current_parent_rejects_checkout_mismatch(self):
+        for event_name in ("pull_request", "push", "workflow_dispatch"):
+            with self.subTest(event=event_name), self.current_parent(event_name) as (fixture, _, _):
+                fixture["checkout_mock"].return_value = "e" * 40
+                with self.assertRaisesRegex(RuntimeError, "checkout"):
+                    self.validate(fixture)
+
 
     def test_current_ohos_producer_uses_the_confirmed_target_name(self):
         with self.current_parent() as (fixture, _, _):
@@ -688,15 +808,15 @@ class NativeProvenanceTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.validate(fixture)
 
-    def test_current_pr_rejects_wrong_payload_repository_head_or_merge(self):
-        for field in ("repository", "head", "merge"):
+    def test_current_pr_rejects_wrong_payload_repository_head_or_base(self):
+        for field in ("repository", "head", "base"):
             with self.subTest(field=field), self.current_parent("pull_request") as (fixture, payload, path):
                 if field == "repository":
                     payload["repository"]["full_name"] = "foreign/repository"
                 elif field == "head":
-                    payload["pull_request"]["head"]["sha"] = "d" * 40
+                    payload["pull_request"]["head"]["sha"] = "e" * 40
                 else:
-                    payload["pull_request"]["merge_commit_sha"] = "d" * 40
+                    payload["pull_request"]["base"]["sha"] = "e" * 40
                 path.write_text(json.dumps(payload), encoding="utf-8")
                 with self.assertRaises(RuntimeError):
                     self.validate(fixture)
@@ -743,13 +863,21 @@ class NativeProvenanceTests(unittest.TestCase):
             (package / "manifest.json").write_text(json.dumps({
                 "target": fixture["name"], "commit": fixture["entry"]["sourceSha"], "runId": "100"}), encoding="utf-8")
             context = SimpleNamespace(lock={"nativeArtifacts": fixture["container"]}, work=root, receipt=mock.Mock())
-            with mock.patch.object(app_build, "api", side_effect=[fixture["metadata"], fixture["run"], fixture["job"]]), \
+            with mock.patch.object(app_build, "api", side_effect=[
+                    fixture["metadata"], fixture["run"], fixture["job"], fixture["commit"]]) as api_mock, \
                     mock.patch.object(app_build, "download", return_value=root / "mock.zip"), \
                     mock.patch.object(app_build, "extract_archive", side_effect=[outer, package]), \
                     mock.patch.object(app_build, "verify_checksums") as checksums:
                 self.assertEqual(package, app_build.fetch_native(context, fixture["name"]))
                 self.assertEqual(2, checksums.call_count)
                 context.receipt.assert_called_once()
+                source = fixture["entry"]["sourceSha"]
+                api_mock.assert_has_calls([
+                    mock.call(f"repos/{fixture['container']['repository']}/actions/artifacts/200"),
+                    mock.call(f"repos/{fixture['container']['repository']}/actions/runs/100"),
+                    mock.call(f"repos/{fixture['container']['repository']}/actions/jobs/300"),
+                    mock.call(f"repos/{fixture['container']['repository']}/git/commits/{source}")])
+                self.assertEqual(4, api_mock.call_count)
 
 
 @unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")

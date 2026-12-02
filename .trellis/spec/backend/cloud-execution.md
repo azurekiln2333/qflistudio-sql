@@ -13,6 +13,9 @@ they do not replace the branch/PR and CI rules below.
 - `gh workflow run cloud-validation.yml --repo azurekiln2333/qflistudio-sql --ref <reviewed-ref> -f resolve_inputs=true -f native_run_id=<validated-native-run-id> -f full_validation=false`
 - `python tool/ci/resolve_app_inputs.py --output-dir <runner-temp-directory> --native-run-id <run-id> --native-target <available|all|android|ohos|none> [--allow-current-run] [--archives <missing|all|none>]` (GitHub runner only)
 - `python tool/ci/app_build.py <setup-flutter|setup-ohos|stage|build|inspect|finalize>` consumes the reviewed lock through `QFLI_APP_INPUTS_LOCK`. Workflow steps persist that variable through `GITHUB_ENV`.
+- PR source authentication uses `GET /repos/{repository}/git/commits/{GITHUB_SHA}`
+  in both the resolver and native artifact consumer. This reads immutable Git
+  metadata, not a moving PR merge ref.
 - Publication: `git push -u origin <branch>` for code/workflow changes, followed
   by a PR targeting `main`. Only documentation/Trellis-only commits may use
   `git push origin main` directly.
@@ -72,6 +75,19 @@ Native handoff fails if any selected producer or source-input job fails.
 
 For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
 
+For PR builds, require complete lowercase 40-hex event base/head SHAs. The event
+head must equal the authenticated workflow API head. Require a positive integer
+event `number` (not a boolean), the same `pull_request.number`, and exact
+`GITHUB_REF=refs/pull/<number>/merge`. Query the repository's immutable Git commit
+by the validated `GITHUB_SHA`. Its response `sha` must equal that source, and
+its `parents` must contain exactly two entries in `[event base, event head]`
+order. The actual checkout must also equal `GITHUB_SHA`. Apply the same contract
+in the resolver and consumer; API errors and malformed metadata fail closed.
+`pull_request.merge_commit_sha` is advisory event metadata. A stale, null or
+missing value neither authenticates nor rejects a source that passes the
+independent immutable-commit checks. Never replace these checks with a fetch of
+the current PR ref or relax producer/attempt/artifact binding.
+
 Every app row downloads the same `app-input-resolution` candidate to runner temporary storage and verifies its SHA-256 before helper execution. The core checkout sibling is `qflistudio-core`; the Dart package remains `qfli_studio_core`. The authorized CORE_REF wave pin is `8e031313ffc8d531c5a6b4d131f721f35da04c86`, with `migrationFinal=true` and `migrationStatus=final_core_published_consumer_validation_pending`. These fields record the published core pin, not SQL test acceptance. Keep the lock, workflow assertions and intermediate contract aligned.
 
 All SQL platforms use the locked Flutter-OH SDK. After SDK bootstrap and before package resolution or build, both workflows explicitly invoke `python -B ../qflistudio-core/tool/ci/prepare_flutter_core.py --flavor ohos --sdk-root "$QFLI_FLUTTER_ROOT" --sdk-revision 62357a93d653bf844f730bb1f4b7cc9e2139d14e`. Core preparation verifies the SDK identity and preserves the OHOS view. Do not choose the flavor from the application target platform or pass the optional application scan: SQL intentionally uses `TargetPlatform.ohos`.
@@ -100,6 +116,9 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 | Supported producer absent from both lock and run | Fail required target; a missing lock key does not narrow the supported set |
 | Historical ARMv7 receipt or failed ARMv7 producer | Preserve history; exclude ARMv7 from supported rollout requirements |
 | Current PR API head differs from authenticated merge checkout | Keep both identities; validate their event relationship |
+| PR event has stale, null or missing merge_commit_sha | Authenticate immutable source SHA and ordered base/head parents instead |
+| PR number/ref, full base/head SHA, commit response SHA or ordered parents differ | Reject in both resolver and consumer |
+| Immutable source metadata request fails or returns malformed data | Reject; do not fall back to advisory merge metadata |
 | Wrong attempt, producer name, event or artifact creation interval | Reject candidate/consumer input |
 | Unsupported asset mapping or unsafe asset path | Asset parser raises RuntimeError; shared path validator retains ValueError |
 | Consumer resolves hosted xterm instead of the core vendor | Reject package binding; repair consumer override and lock, preserve core/SDK pins |
@@ -113,7 +132,11 @@ Durable Trellis specs, scripts, skills, tasks and journals must survive cloning.
 Good: source and durable Trellis records are committed; a clean target clone has the same commit and tree; GitHub jobs provide explicit results.
 Good: publish a code change through a green PR, then verify all latest-main
 workflows and record their exact source/core/run evidence.
+Good: a PR event has a stale merge_commit_sha, but its full base/head, PR ref,
+immutable commit parents, workflow API head and actual checkout all bind.
 Base: helper contracts pass in GitHub but platform builds or signing remain pending. Record that limited scope.
+Bad: accept a PR source with a different parent order or base revision merely
+because its merge_commit_sha matches GITHUB_SHA.
 Bad: describe missing tests, unsigned iOS archives, or a pending core update as complete product acceptance. Migration acceptance requires the complete hosted SQL suite and clean GitHub/source/target parity, with platform and release limitations listed as follow-ups under the 2026-11-27 SQL ruling.
 
 ## 6. Tests Required
@@ -127,6 +150,13 @@ Workflow contracts must retain literal PR triggers, same-run reusable native
 producers and failure propagation. Package/log selectors and platform-specific
 identities follow [Mobile Native CI](./native-ci.md).
 
+Both resolver and consumer fixtures must accept stale/null/missing advisory
+merge metadata only with valid independent bindings. Reject malformed base/head
+SHAs, boolean or mismatched PR numbers, wrong refs, wrong commit response SHAs,
+missing/reordered/extra parents and checkout mismatch. Consumer integration
+fixtures must exercise the added immutable commit request in the real
+`fetch_native` call path, including its exact repository/source endpoint.
+
 Asset fixtures must reject both `- path: assets/product_icons/` and `- ../outside/` through the parser's RuntimeError contract. Cloud run `45955013018` exposed the former escaping as ValueError; do not weaken path safety to make the fixture pass.
 
 ## 7. Wrong vs Correct
@@ -134,6 +164,12 @@ Asset fixtures must reject both `- path: assets/product_icons/` and `- ../outsid
 Wrong: use an old push-gate receipt to authorize a code commit directly to main.
 Correct: push the reviewed branch, obtain successful PR checks, merge and verify
 the latest main workflows. Documentation/Trellis-only changes may push main.
+
+Wrong: require event.pull_request.merge_commit_sha == GITHUB_SHA as the PR
+source proof. Run 46806148058 rejected a valid merge with ordered parents
+matching the run's recorded base/head before any application package built.
+Correct: bind event base/head and PR number/ref to the immutable source commit
+API, workflow head and actual checkout in both resolver and consumer.
 
 Wrong: delete all of `build/mysql-port` because Git ignores it.
 Correct: preserve production databases, verified runtime capsules and unique

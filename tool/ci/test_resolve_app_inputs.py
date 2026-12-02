@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import resolve_app_inputs as resolver
 
@@ -158,6 +158,8 @@ class ResolverTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "CI-only provenance tests")
 class CurrentApplicationProvenanceTests(unittest.TestCase):
+    BASE_SHA = "b" * 40
+
     def fixture(self, event_name="pull_request"):
         head, source = "a" * 40, "c" * 40
         if event_name != "pull_request":
@@ -175,25 +177,48 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
         artifact = {"id": 200, "name": name, "size_in_bytes": 50, "digest": "sha256:" + "b" * 64,
                     "created_at": "2026-11-27T01:09:00Z", "expires_at": "2099-01-01T00:00:00Z",
                     "expired": False, "workflow_run": {"id": 1, "head_sha": head}}
-        event = {"repository": {"full_name": repository}, "after": source,
-                 "pull_request": {"head": {"sha": head}, "merge_commit_sha": source}}
+        event = {"repository": {"full_name": repository}, "after": source, "number": 7,
+                 "pull_request": {"number": 7, "head": {"sha": head}, "base": {"sha": self.BASE_SHA},
+                                  "merge_commit_sha": source}}
         environment = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ID": "1",
                        "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY": repository, "GITHUB_SHA": source,
-                       "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": "event.json"}
+                       "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": "event.json",
+                       "GITHUB_REF": "refs/pull/7/merge" if event_name == "pull_request" else "refs/heads/main"}
         return lock, run, job, artifact, event, environment
 
-    def resolve(self, fixture, *, checkout=None, duplicate=False, missing=None):
+    def resolve(self, fixture, *, checkout=None, duplicate=False, missing=None, commit=...):
         lock, run, job, artifact, event, environment = fixture
         jobs = [job, dict(job, id=101, name="Fresh native inputs / Android native (x86_64)")]
         artifacts = [artifact, dict(artifact, id=201, name="native-android-x86_64")]
         if duplicate:
             artifacts.append(copy.deepcopy(artifact))
         artifacts = [item for item in artifacts if item["name"] != missing]
-        with patch.dict(os.environ, environment, clear=True), patch.object(resolver, "github_json", return_value=run), \
+        if commit is ...:
+            commit = {"sha": environment["GITHUB_SHA"], "parents": [
+                {"sha": self.BASE_SHA}, {"sha": artifact["workflow_run"]["head_sha"]}]}
+        prefix = f"repos/{lock['nativeArtifacts']['repository']}"
+        run_path = f"{prefix}/actions/runs/1"
+        commit_path = f"{prefix}/git/commits/{environment['GITHUB_SHA']}"
+
+        def response(path):
+            if path == run_path:
+                return run
+            if path == commit_path:
+                if isinstance(commit, Exception):
+                    raise commit
+                return commit
+            raise AssertionError(f"Unexpected API request: {path}")
+
+        with patch.dict(os.environ, environment, clear=True), patch.object(resolver, "github_json", side_effect=response) as api, \
                 patch.object(resolver, "github_pages", side_effect=[jobs, artifacts]), \
                 patch.object(resolver.Path, "read_text", return_value=json.dumps(event)), \
                 patch.object(resolver.subprocess, "check_output", return_value=checkout or environment["GITHUB_SHA"]):
-            return resolver.resolve_native(lock, 1, "android", allow_current_run=True)
+            report = resolver.resolve_native(lock, 1, "android", allow_current_run=True)
+        expected_calls = [call(run_path)]
+        if environment["GITHUB_EVENT_NAME"] == "pull_request":
+            expected_calls.append(call(commit_path))
+        self.assertEqual(api.call_args_list, expected_calls)
+        return report
 
     def test_pr_merge_source_and_api_head_are_distinct_and_bound(self):
         fixture = self.fixture()
@@ -219,15 +244,81 @@ class CurrentApplicationProvenanceTests(unittest.TestCase):
                 fixture = self.fixture(event_name)
                 self.assertEqual(self.resolve(fixture)["sourceSha"], fixture[1]["head_sha"])
 
-    def test_pr_event_head_or_merge_tampering_is_rejected(self):
-        for part in ("head", "merge"):
+    def test_advisory_merge_metadata_does_not_replace_authenticated_merge_parents(self):
+        for metadata in (None, "d" * 40, "missing"):
             fixture = self.fixture()
-            if part == "head":
-                fixture[4]["pull_request"]["head"]["sha"] = "d" * 40
+            if metadata == "missing":
+                del fixture[4]["pull_request"]["merge_commit_sha"]
             else:
-                fixture[4]["pull_request"]["merge_commit_sha"] = "d" * 40
-            with self.subTest(part=part), self.assertRaisesRegex(resolver.ResolutionError, "merge revision"):
+                fixture[4]["pull_request"]["merge_commit_sha"] = metadata
+            with self.subTest(metadata=metadata):
+                report = self.resolve(fixture)
+            self.assertEqual(report["headSha"], "a" * 40)
+            self.assertEqual(report["sourceSha"], "c" * 40)
+            self.assertEqual(report["runAttempt"], 2)
+
+    def test_pr_event_base_or_head_tampering_is_rejected(self):
+        for part in ("head", "base"):
+            for value in ("d" * 40, None, "not-a-sha", "A" * 40, int("1" * 40)):
+                fixture = self.fixture()
+                fixture[4]["pull_request"][part]["sha"] = value
+                with self.subTest(part=part, value=value), self.assertRaises(resolver.ResolutionError):
+                    self.resolve(fixture)
+
+    def test_malformed_event_identity_objects_are_rejected(self):
+        for field in ("event", "repository", "pull_request", "head", "base"):
+            fixture = list(self.fixture())
+            if field == "event":
+                fixture[4] = []
+            elif field in {"repository", "pull_request"}:
+                fixture[4][field] = None
+            else:
+                fixture[4]["pull_request"][field] = None
+            with self.subTest(field=field), self.assertRaises(resolver.ResolutionError):
                 self.resolve(fixture)
+
+    def test_pr_number_and_merge_ref_must_identify_the_same_pull_request(self):
+        cases = (("number", None), ("number", 0), ("number", True), ("number", "7"),
+                 ("pr_number", None), ("pr_number", 8), ("pr_number", True), ("pr_number", "7"),
+                 ("ref", None), ("ref", "refs/heads/main"), ("ref", "refs/pull/8/merge"),
+                 ("ref", "refs/pull/7/head"))
+        for field, value in cases:
+            fixture = self.fixture()
+            if field == "number":
+                fixture[4]["number"] = value
+            elif field == "pr_number":
+                fixture[4]["pull_request"]["number"] = value
+            elif value is None:
+                fixture[5].pop("GITHUB_REF")
+            else:
+                fixture[5]["GITHUB_REF"] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(resolver.ResolutionError, "merge ref identity"):
+                self.resolve(fixture)
+
+    def test_immutable_source_commit_must_have_exact_ordered_event_parents(self):
+        base, head, source = self.BASE_SHA, "a" * 40, "c" * 40
+        commits = (None, [], {}, {"sha": source, "parents": None},
+                   {"sha": "d" * 40, "parents": [{"sha": base}, {"sha": head}]},
+                   {"sha": source, "parents": []},
+                   {"sha": source, "parents": [{"sha": head}]},
+                   {"sha": source, "parents": [{"sha": head}, {"sha": base}]},
+                   {"sha": source, "parents": [{"sha": "d" * 40}, {"sha": head}]},
+                   {"sha": source, "parents": [{"sha": base}, {"sha": "d" * 40}]},
+                   {"sha": source, "parents": [{"sha": base}, {"sha": head}, {"sha": "d" * 40}]},
+                   {"sha": source, "parents": [base, head]})
+        for commit in commits:
+            with self.subTest(commit=commit), self.assertRaisesRegex(resolver.ResolutionError, "built merge commit"):
+                self.resolve(self.fixture(), commit=commit)
+
+    def test_commit_api_failure_does_not_fall_back_to_event_merge_metadata(self):
+        with self.assertRaisesRegex(OSError, "commit API unavailable"):
+            self.resolve(self.fixture(), commit=OSError("commit API unavailable"))
+
+    def test_event_merge_metadata_cannot_authorize_an_unrelated_source_commit(self):
+        fixture = self.fixture()
+        self.assertEqual(fixture[4]["pull_request"]["merge_commit_sha"], fixture[5]["GITHUB_SHA"])
+        with self.assertRaisesRegex(resolver.ResolutionError, "built merge commit"):
+            self.resolve(fixture, commit={"sha": "c" * 40, "parents": [{"sha": "d" * 40}, {"sha": "a" * 40}]})
 
     def test_event_repository_and_workflow_path_are_not_interchangeable(self):
         for part in ("event_repository", "api_repository", "workflow_path"):

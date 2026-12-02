@@ -482,18 +482,46 @@ def validate_current_native_source(entry, container, run_metadata, job, metadata
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError) as error:
         raise RuntimeError("Reusable native input requires the authenticated event payload") from error
-    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+    event_repository = event.get("repository") if isinstance(event, dict) else None
+    event_repository_name = event_repository.get("full_name") if isinstance(event_repository, dict) else None
+    if not isinstance(event_repository_name, str):
+        raise RuntimeError("Reusable native input requires an authenticated event repository")
+    if event_repository_name.lower() != repository.lower():
         raise RuntimeError("Reusable native event repository differs from this application")
     if event_name == "pull_request":
-        pull_request = event.get("pull_request", {})
-        if (pull_request.get("head", {}).get("sha") != entry["headSha"]
-                or pull_request.get("merge_commit_sha") != source):
-            raise RuntimeError("Reusable PR native API head or merge build source differs from the event")
+        pull_request = event.get("pull_request")
+        if not isinstance(pull_request, dict):
+            raise RuntimeError("Reusable native input requires a valid pull request event")
+        head = pull_request.get("head")
+        base = pull_request.get("base")
+        head_sha = head.get("sha") if isinstance(head, dict) else None
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        number = event.get("number")
+        if (not isinstance(head_sha, str) or not HEX40.fullmatch(head_sha)
+                or not isinstance(base_sha, str) or not HEX40.fullmatch(base_sha)
+                or head_sha != run_metadata.get("head_sha") or head_sha != entry["headSha"]
+                or type(number) is not int or number <= 0
+                or type(pull_request.get("number")) is not int or pull_request["number"] != number
+                or os.environ.get("GITHUB_REF") != f"refs/pull/{number}/merge"):
+            raise RuntimeError("Reusable PR native event base/head or merge ref identity differs from the API")
+        commit = api(f"repos/{repository}/git/commits/{source}")
+        parents = commit.get("parents") if isinstance(commit, dict) else None
+        if (not isinstance(commit, dict) or commit.get("sha") != source
+                or not isinstance(parents, list)
+                or [parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
+                != [base_sha, head_sha]):
+            raise RuntimeError("Reusable PR built commit does not bind the event base and API head")
     elif event_name in ("push", "workflow_dispatch"):
         if entry["headSha"] != source or event_name == "push" and event.get("after") != source:
             raise RuntimeError("Reusable native API head differs from this push/dispatch build source")
     else:
         raise RuntimeError("Unsupported reusable native application event")
+    try:
+        checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Reusable native input requires the authenticated application checkout") from error
+    if checkout != source:
+        raise RuntimeError("Reusable native application checkout differs from GITHUB_SHA")
     # Artifacts survive reruns. Bind the selected bytes to this producer attempt,
     # not merely to the run ID shared by every attempt.
     try:

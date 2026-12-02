@@ -138,13 +138,34 @@ def current_app_source(run: dict, repository: str, run_id: int) -> tuple[str, in
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError) as error:
         raise ResolutionError("Cannot authenticate the application event payload.") from error
-    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+    if not isinstance(event, dict) or not isinstance(event.get("repository"), dict):
+        raise ResolutionError("Invalid application event payload.")
+    if event["repository"].get("full_name", "").lower() != repository.lower():
         raise ResolutionError("Application event repository mismatch.")
     if event_name == "pull_request":
-        pull_request = event.get("pull_request", {})
-        if (pull_request.get("head", {}).get("sha") != run["head_sha"]
-                or pull_request.get("merge_commit_sha") != source):
-            raise ResolutionError("Pull request API head and built merge revision mismatch.")
+        pull_request = event.get("pull_request")
+        if not isinstance(pull_request, dict):
+            raise ResolutionError("Invalid application pull request event.")
+        head_metadata = pull_request.get("head")
+        base_metadata = pull_request.get("base")
+        head = head_metadata.get("sha") if isinstance(head_metadata, dict) else None
+        base = base_metadata.get("sha") if isinstance(base_metadata, dict) else None
+        number = event.get("number")
+        if (not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
+                or not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base)
+                or head != run["head_sha"]
+                or type(number) is not int or number <= 0
+                or type(pull_request.get("number")) is not int or pull_request["number"] != number
+                or os.environ.get("GITHUB_REF") != f"refs/pull/{number}/merge"):
+            raise ResolutionError("Pull request API head, event base or merge ref identity mismatch.")
+        # Event merge_commit_sha is asynchronous metadata, not the immutable checkout.
+        # Bind the actual source commit to both authenticated event revisions instead.
+        merge = github_json(f"repos/{repository}/git/commits/{source}")
+        parents = merge.get("parents") if isinstance(merge, dict) else None
+        if (not isinstance(merge, dict) or merge.get("sha") != source
+                or not isinstance(parents, list)
+                or [parent.get("sha") if isinstance(parent, dict) else None for parent in parents] != [base, head]):
+            raise ResolutionError("Pull request built merge commit does not bind the event base and API head revisions.")
     elif event_name in {"push", "workflow_dispatch"}:
         if run["head_sha"] != source or event_name == "push" and event.get("after") != source:
             raise ResolutionError("Application event checkout and API head revision mismatch.")

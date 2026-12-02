@@ -142,6 +142,26 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   Hvigor builds that library. Current source must contain no signing credentials;
   runner profile generation is separate from historical signing remediation.
 - Android: one ABI per job, flutter build apk --pub, the Gradle gate stays active.
+- APK inspection locates aapt beside the selected apksigner, reads dump badging,
+  and requires applicationId com.azurekiln.qfli.sqlab before signature checks.
+  Preserve both supported ABI/native-library and source-bound asset checks.
+- OHOS HAP assembly precedes `flutter build app --release --target lib/main.dart
+  --no-pub --no-codesign --target-platform ohos-arm64`. The pinned Flutter-OH
+  wrapper dispatches assembleApp. Require the pinned tool archive receipt,
+  HOS_SDK_HOME and PATH-selected hvigorw. Reject a project-local ohos/hvigorw,
+  including dangling symlinks, because it can take precedence over PATH.
+- Accept exactly build/ohos/app/ohos-default-unsigned.app from the current
+  invocation. Reject stale, missing, ambiguous, symlink, empty or non-ZIP output.
+  Record standalone HAP and APP digests after assembly.
+- Inspect both archives for safe unique entries, bundle identity and unsigned
+  markers. The HAP must declare entry/release, the exact offline permission set,
+  arm64-v8a native libraries, Oracle runtime data and source-bound Flutter assets.
+  Store the standalone HAP inspection before inspecting the APP. Require exactly
+  one nested HAP whose bytes and inspection equal the standalone HAP.
+- copy_ohos_packages binds both inspected files to packages/ paths. Finalization
+  requires both HAP and APP in the generic package inventory, verifies sizes and
+  digests, then writes and verifies SHA256SUMS. These source checks require an
+  exact pinned hosted run before claiming actual package acceptance.
 - macOS: the tracked project keeps 10.15. CI passes max(Oracle minimum OS, 10.15)
   as FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET and records both values. Never --ci.
 - Linux: the Oracle generic tarball is QFLI_ORACLE_HOME. The runner's MySQL is
@@ -171,8 +191,8 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   remain pending.
 - A release descriptor declares acquisition paths; it does not prove that a
   hosted package exists or passes inspection. Record exact artifact/run/source
-  evidence before claiming central acquisition. Detailed APP assembly and
-  inspection contracts require the completed helper review and hosted result.
+  evidence before claiming central acquisition. Installed SDK source inspection
+  explains the wrapper but does not validate the locked Flutter revision.
 - Desktop installers are Inno Setup EXE, Linux DEB and macOS DMG. Source
   implementation does not prove successful generation, installation or signing.
 - Current-run native identity, candidate-lock handoff, source allowlists and
@@ -191,6 +211,15 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
 - Reject a package whose ID differs from its own platform descriptor. Do not
   compare Android applicationId with OHOS bundleName or change SQL's identities
   to satisfy such a comparison.
+
+### Hosted regression coverage
+Exercise the full inspect-to-finalize path with real ZIP archives, valid ELF
+headers and source-bound application/core assets. Cover both APK ABIs, aapt
+discovery and signature commands; OHOS identity, permissions, native/asset
+omissions, unsafe members, exact nested HAP bytes and two-package checksums.
+Reject local wrapper precedence and stale/missing/ambiguous APP outputs before
+publication. Preserve the standalone immutable-input-lock test when adding
+fixtures. Never execute these fixtures on a developer machine.
 
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.

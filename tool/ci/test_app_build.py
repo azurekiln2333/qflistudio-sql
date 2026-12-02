@@ -7,14 +7,17 @@ place that executes them.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import io
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import zipfile
 
 import app_build
 
@@ -42,6 +45,21 @@ class AppBuildContractTests(unittest.TestCase):
         self.assertEqual({"app-android-arm64-v8a", "app-android-x86_64"},
                          {row["artifact"] for row in matrix["include"]})
         self.assertEqual({"ios"}, {row["platform"] for row in app_build.plan("ios")["include"]})
+
+    def test_android_application_id_accepts_aapt_release_line(self):
+        self.assertEqual(
+            "com.azurekiln.qfli.sqlab",
+            app_build.android_application_id(
+                "package: name='com.azurekiln.qfli.sqlab' versionCode='1' versionName='1.0.0'\n"
+                "sdkVersion:'28' targetSdkVersion:'36'\n"),
+        )
+
+    def test_android_application_id_rejects_integration_and_foreign_ids(self):
+        for package_id in ("com.azurekiln.qfli.sqlab.integrationtest", "com.example.foreign"):
+            with self.subTest(package_id=package_id), self.assertRaisesRegex(RuntimeError, "release ID"):
+                app_build.android_application_id(f"package: name='{package_id}' versionCode='1'\n")
+        with self.assertRaisesRegex(RuntimeError, "parseable package ID"):
+            app_build.android_application_id("application: label='QFLISQLab'\n")
 
     def test_checked_in_lock_is_resolved_with_published_final_core(self):
         lock = app_build.load_lock(Path(__file__).with_name("app_inputs.lock.json"))
@@ -136,6 +154,399 @@ class AppBuildContractTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "false", "RUNNER_ENVIRONMENT": ""}, clear=False):
             with self.assertRaises(RuntimeError):
                 app_build.require_runner()
+
+
+@unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")
+class OhosPackageContractTests(unittest.TestCase):
+    @staticmethod
+    def archive_bytes(members):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as package:
+            for name, contents in members.items():
+                package.writestr(name, contents)
+        return output.getvalue()
+
+    @staticmethod
+    def arm64_elf():
+        data = bytearray(160)
+        data[:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<HH", data, 16, 3, 183)
+        struct.pack_into("<Q", data, 32, 64)
+        struct.pack_into("<HH", data, 54, 56, 1)
+        struct.pack_into("<I", data, 64, 1)
+        struct.pack_into("<Q", data, 112, 4096)
+        return bytes(data)
+
+    @contextmanager
+    def fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            root, core = parent / "qflistudio-sql", parent / "qflistudio-core"
+            for directory in (root, core):
+                (directory / "assets").mkdir(parents=True)
+                (directory / "pubspec.yaml").write_text(
+                    "name: fixture\nversion: 1.0.0+1\nflutter:\n  assets:\n    - assets/lesson.txt\n",
+                    encoding="utf-8")
+                (directory / "assets/lesson.txt").write_bytes(directory.name.encode("ascii"))
+            (root / "LICENSE").write_text("Fixture license\n", encoding="utf-8")
+            module = {"app": {"bundleName": "com.azurekiln.qfli.sql", "debug": False, "buildMode": "release"},
+                      "module": {"name": "entry", "type": "entry", "requestPermissions": [
+                          {"name": "ohos.permission.INTERNET"}, {"name": "ohos.permission.READ_PASTEBOARD"}]}}
+            pack = {"summary": {"app": {"bundleName": "com.azurekiln.qfli.sql"}}}
+            members = {"module.json": json.dumps(module), "pack.info": json.dumps(pack),
+                       "resources/rawfile/mysql/runtime.json": "{}",
+                       "resources/rawfile/flutter_assets/assets/lesson.txt": b"qflistudio-sql",
+                       "resources/rawfile/flutter_assets/packages/qfli_studio_core/assets/lesson.txt": b"qflistudio-core"}
+            for library in ("libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so",
+                            "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so"):
+                members[f"libs/arm64-v8a/{library}"] = self.arm64_elf()
+            hap = root / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap"
+            app = root / "build/ohos/app/ohos-default-unsigned.app"
+            hap.parent.mkdir(parents=True)
+            app.parent.mkdir(parents=True)
+            hap.write_bytes(self.archive_bytes(members))
+            app.write_bytes(self.archive_bytes({"pack.info": json.dumps(pack), "entry.hap": hap.read_bytes()}))
+            output, work = parent / "artifacts", parent / "work"
+            (output / "reports").mkdir(parents=True)
+            work.mkdir()
+            lock_path = parent / "candidate.lock.json"
+            lock_path.write_text("{}\n", encoding="utf-8")
+            context = SimpleNamespace(
+                platform="ohos", arch="arm64", artifact="app-ohos-arm64", work=work, output=output,
+                reports=output / "reports", lock_path=lock_path, packages_owned=False,
+                manifest={"built": True, "checksRun": [], "checksNotRun": [],
+                          "ohosOutputs": {"hap": {"sha256": app_build.digest(hap)},
+                                          "app": {"sha256": app_build.digest(app)}},
+                          "ohosAppBuild": {"output": str(app)}})
+            context.save = lambda: app_build.write_json(output / "manifest.json", context.manifest)
+            with mock.patch.object(app_build, "ROOT", root), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                yield SimpleNamespace(root=root, context=context, hap=hap, app=app, members=members, module=module, pack=pack)
+
+    def test_inspect_and_finalize_publish_both_packages_and_complete_checksums(self):
+        with self.fixture() as fixture:
+            context = fixture.context
+            app_build.inspect(context)
+            result = app_build.finalize(context, "success")
+            paths = {entry["path"] for entry in result["packages"]}
+            self.assertEqual({"packages/QFLISQLab-1.0.0-ohos-arm64-unsigned.hap",
+                              "packages/QFLISQLab-1.0.0-ohos-arm64-unsigned.app"}, paths)
+            self.assertTrue(result["applicationPackage"])
+            self.assertTrue(result["ohosUnsigned"])
+            self.assertEqual("com.azurekiln.qfli.sql", result["ohosBundleName"])
+            self.assertEqual(2, result["ohosHapInspection"]["assetCountVerified"])
+            self.assertEqual(app_build.digest(fixture.hap), result["ohosAppInspection"]["nestedHapSha256"])
+            self.assertEqual(7, len(result["nativeLibraries"]))
+            self.assertEqual(paths, {item["path"] for item in result["ohosOutputs"]["packages"].values()})
+            listed = app_build.verify_checksums(context.output)
+            self.assertTrue(paths | {"manifest.json", "reports/app_inputs.used.lock.json", "licenses/LICENSE"} <= listed)
+            saved = json.loads((context.output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["packages"], saved["packages"])
+
+    def test_hap_rejects_wrong_identity_module_mode_permissions_and_contents(self):
+        cases = ("bundle", "pack-bundle", "module", "module-type", "debug", "build-mode", "permissions",
+                 "permission-shape", "abi", "elf", "missing-library", "runtime", "asset", "asset-bytes", "signed")
+        for case in cases:
+            with self.subTest(case=case), self.fixture() as fixture:
+                members, module = fixture.members, fixture.module
+                if case == "bundle":
+                    module["app"]["bundleName"] = "com.example.foreign"
+                elif case == "pack-bundle":
+                    fixture.pack["summary"]["app"]["bundleName"] = "com.example.foreign"
+                elif case in ("module", "module-type"):
+                    module["module"]["name" if case == "module" else "type"] = "feature"
+                elif case in ("debug", "build-mode"):
+                    module["app"]["debug" if case == "debug" else "buildMode"] = True if case == "debug" else "debug"
+                elif case == "permissions":
+                    module["module"]["requestPermissions"].append({"name": "ohos.permission.LOCATION"})
+                elif case == "permission-shape":
+                    module["module"]["requestPermissions"] = ["ohos.permission.INTERNET"]
+                elif case == "abi":
+                    members["libs/x86_64/libextra.so"] = self.arm64_elf()
+                elif case == "elf":
+                    wrong = bytearray(self.arm64_elf())
+                    struct.pack_into("<H", wrong, 18, 62)
+                    members["libs/arm64-v8a/libapp.so"] = bytes(wrong)
+                elif case == "missing-library":
+                    del members["libs/arm64-v8a/libqfli_sql.so"]
+                elif case == "runtime":
+                    del members["resources/rawfile/mysql/runtime.json"]
+                elif case == "asset":
+                    del members["resources/rawfile/flutter_assets/assets/lesson.txt"]
+                elif case == "asset-bytes":
+                    members["resources/rawfile/flutter_assets/assets/lesson.txt"] = b"foreign source"
+                elif case == "signed":
+                    members[".pages.info"] = b"signing metadata"
+                members["module.json"] = json.dumps(module)
+                members["pack.info"] = json.dumps(fixture.pack)
+                with zipfile.ZipFile(io.BytesIO(self.archive_bytes(members))) as package, self.assertRaises(RuntimeError):
+                    app_build.inspect_ohos_hap(fixture.context, package)
+
+    def test_hap_rejects_missing_or_malformed_metadata(self):
+        for name in ("module.json", "pack.info"):
+            for malformed in (False, True):
+                with self.subTest(name=name, malformed=malformed), self.fixture() as fixture:
+                    if malformed:
+                        fixture.members[name] = "not JSON"
+                    else:
+                        del fixture.members[name]
+                    with zipfile.ZipFile(io.BytesIO(self.archive_bytes(fixture.members))) as package, \
+                            self.assertRaises((RuntimeError, json.JSONDecodeError)):
+                        app_build.inspect_ohos_hap(fixture.context, package)
+
+    def test_app_rejects_wrong_identity_hap_inventory_and_changed_nested_bytes(self):
+        for case in ("bundle", "missing-hap", "extra-hap", "changed-native", "signed", "missing-pack", "malformed-pack"):
+            with self.subTest(case=case), self.fixture() as fixture:
+                with zipfile.ZipFile(fixture.hap) as package:
+                    fixture.context.manifest["ohosHapInspection"] = app_build.inspect_ohos_hap(fixture.context, package)
+                members = {"pack.info": json.dumps(fixture.pack), "entry.hap": fixture.hap.read_bytes()}
+                if case == "bundle":
+                    members["pack.info"] = json.dumps({"summary": {"app": {"bundleName": "com.example.foreign"}}})
+                elif case == "missing-hap":
+                    del members["entry.hap"]
+                elif case == "extra-hap":
+                    members["feature.hap"] = members["entry.hap"]
+                elif case == "changed-native":
+                    fixture.members["libs/arm64-v8a/libapp.so"] = self.arm64_elf()[:-1] + b"x"
+                    members["entry.hap"] = self.archive_bytes(fixture.members)
+                elif case == "signed":
+                    members[".pages.info"] = b"signing metadata"
+                elif case == "missing-pack":
+                    del members["pack.info"]
+                elif case == "malformed-pack":
+                    members["pack.info"] = "not JSON"
+                fixture.app.write_bytes(self.archive_bytes(members))
+                with self.assertRaises((RuntimeError, json.JSONDecodeError)):
+                    app_build.inspect_ohos_app(fixture.context, fixture.app, fixture.hap)
+
+    def test_app_rejects_missing_empty_or_non_zip_output(self):
+        with self.fixture() as fixture:
+            for contents in (None, b"", b"not an APP archive"):
+                with self.subTest(contents=contents):
+                    path = fixture.app.parent / ("missing.app" if contents is None else "invalid.app")
+                    if contents is not None:
+                        path.write_bytes(contents)
+                    with self.assertRaises(RuntimeError):
+                        app_build.inspect_ohos_app(fixture.context, path, fixture.hap)
+
+    def test_zip_rejects_unsafe_duplicate_and_symlink_members(self):
+        for name in ("../outside", "/absolute", "C:/absolute", "a\\b", "a//b", "a/./b"):
+            with self.subTest(name=name), zipfile.ZipFile(io.BytesIO(self.archive_bytes({name: b"bad"}))) as package, \
+                    self.assertRaisesRegex(RuntimeError, "Unsafe archive entry"):
+                app_build.inspect_zip_entries(package, "fixture APP")
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as package:
+            package.writestr("pack.info", "{}")
+            with self.assertWarns(UserWarning):
+                package.writestr("pack.info", "{}")
+        with zipfile.ZipFile(io.BytesIO(output.getvalue())) as package, self.assertRaisesRegex(RuntimeError, "Duplicate"):
+            app_build.inspect_zip_entries(package, "fixture APP")
+        link = zipfile.ZipInfo("entry.hap")
+        link.create_system = 3
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with zipfile.ZipFile(io.BytesIO(self.archive_bytes({link: b"outside"}))) as package, \
+                self.assertRaisesRegex(RuntimeError, "Symlink"):
+            app_build.inspect_zip_entries(package, "fixture APP")
+
+    def test_copy_rejects_each_changed_inspected_package(self):
+        for kind in ("hap", "app"):
+            with self.subTest(kind=kind), self.fixture() as fixture:
+                destination = fixture.context.work / "copy"
+                destination.mkdir()
+                getattr(fixture, kind).write_bytes(b"changed after inspection")
+                with self.assertRaisesRegex(RuntimeError, f"{kind.upper()} changed"):
+                    app_build.copy_ohos_packages(fixture.context, fixture.hap, fixture.app,
+                                                destination, "QFLISQLab-1.0.0-ohos-arm64")
+
+    def test_finalize_rejects_each_changed_or_missing_package_and_discards_success_inventory(self):
+        for kind in ("hap", "app"):
+            for missing in (False, True):
+                with self.subTest(kind=kind, missing=missing), self.fixture() as fixture:
+                    context = fixture.context
+                    app_build.inspect(context)
+                    target = context.output / context.manifest["ohosOutputs"]["packages"][kind]["path"]
+                    if missing:
+                        target.unlink()
+                    else:
+                        target.write_bytes(b"changed after inspection")
+                    with self.assertRaisesRegex(RuntimeError, "Package (inventory )?changed"):
+                        app_build.finalize(context, "success")
+                    self.assertFalse(context.manifest["applicationPackage"])
+                    self.assertEqual([], context.manifest["packages"])
+                    self.assertFalse((context.output / "packages").exists())
+                    self.assertFalse((context.output / "SHA256SUMS").exists())
+
+    @contextmanager
+    def build_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            work = root / "runner-work"
+            toolchain = work / "ohos-tools/command-line-tools"
+            hvigor = toolchain / "bin/hvigorw"
+            hvigor.parent.mkdir(parents=True)
+            hvigor.write_text("fixture only\n", encoding="utf-8")
+            expected = root / "build/ohos/app/ohos-default-unsigned.app"
+            expected.parent.mkdir(parents=True)
+            context = SimpleNamespace(work=work, lock={"ohosTools": {"sha256": "a" * 64}},
+                                      manifest={"ohosProfile": {"unsigned": True},
+                                                "inputs": {"ohosTools": {"sha256": "a" * 64}}},
+                                      flutter=mock.Mock(), save=mock.Mock())
+            with mock.patch.object(app_build, "ROOT", root), \
+                    mock.patch.dict(os.environ, {"HOS_SDK_HOME": str(toolchain / "sdk")}), \
+                    mock.patch.object(app_build.shutil, "which", return_value=str(hvigor)):
+                yield context, expected, hvigor
+
+    def test_app_build_uses_pinned_wrapper_and_records_current_unsigned_output(self):
+        with self.build_fixture() as (context, expected, hvigor):
+            context.flutter.side_effect = lambda *args, **kwargs: expected.write_bytes(self.archive_bytes({"pack.info": "{}"}))
+            environment = {"FIXTURE": "value"}
+            self.assertEqual(expected, app_build.build_ohos_app(context, environment))
+            context.flutter.assert_called_once_with("build", "app", "--release", "--target", "lib/main.dart", "--no-pub", "--no-codesign",
+                                                   "--target-platform", "ohos-arm64", name="ohos-assemble-app", env=environment)
+            self.assertEqual("assembleApp", context.manifest["ohosAppBuild"]["task"])
+            self.assertEqual(str(hvigor), context.manifest["ohosAppBuild"]["tool"])
+            self.assertTrue(context.manifest["ohosAppBuild"]["unsigned"])
+
+    def test_app_build_rejects_missing_ambiguous_empty_or_malformed_output(self):
+        for case in ("missing", "ambiguous", "wrong-path", "empty", "malformed", "symlink"):
+            with self.subTest(case=case), self.build_fixture() as (context, expected, _):
+                def produce(*args, **kwargs):
+                    if case == "missing":
+                        return
+                    if case in ("ambiguous", "wrong-path"):
+                        expected.with_name("other.app").write_bytes(self.archive_bytes({"pack.info": "{}"}))
+                    if case == "symlink":
+                        target = expected.with_suffix(".zip")
+                        target.write_bytes(self.archive_bytes({"pack.info": "{}"}))
+                        expected.symlink_to(target)
+                        return
+                    if case != "wrong-path":
+                        expected.write_bytes(b"" if case == "empty" else b"not ZIP" if case == "malformed"
+                                             else self.archive_bytes({"pack.info": "{}"}))
+                context.flutter.side_effect = produce
+                with self.assertRaises(RuntimeError):
+                    app_build.build_ohos_app(context, {})
+                self.assertNotIn("ohosAppBuild", context.manifest)
+
+    def test_app_build_refuses_stale_output_or_foreign_toolchain_before_invocation(self):
+        for case in ("stale", "signed-profile", "receipt", "sdk", "path"):
+            with self.subTest(case=case), self.build_fixture() as (context, expected, _):
+                if case == "stale":
+                    expected.write_bytes(self.archive_bytes({"pack.info": "{}"}))
+                elif case == "signed-profile":
+                    context.manifest["ohosProfile"]["unsigned"] = False
+                elif case == "receipt":
+                    context.manifest["inputs"]["ohosTools"]["sha256"] = "b" * 64
+                elif case == "sdk":
+                    os.environ["HOS_SDK_HOME"] = str(expected.parent)
+                elif case == "path":
+                    app_build.shutil.which.return_value = str(expected.parent / "hvigorw")
+                with self.assertRaises(RuntimeError):
+                    app_build.build_ohos_app(context, {})
+                context.flutter.assert_not_called()
+
+    def test_app_build_rejects_project_local_wrapper_before_flutter_invocation(self):
+        with self.build_fixture() as (context, _, _):
+            local_wrapper = app_build.ROOT / "ohos/hvigorw"
+            local_wrapper.parent.mkdir(parents=True)
+            local_wrapper.write_text("untrusted project wrapper\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "(?i)(project.local|local.*hvigor|hvigor.*local)"):
+                app_build.build_ohos_app(context, {})
+            context.flutter.assert_not_called()
+            self.assertNotIn("ohosAppBuild", context.manifest)
+
+
+@unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")
+class AndroidPackageInspectionTests(unittest.TestCase):
+    @contextmanager
+    def fixture(self, arch="arm64-v8a"):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            root, core = parent / "qflistudio-sql", parent / "qflistudio-core"
+            for directory in (root, core):
+                (directory / "assets").mkdir(parents=True)
+                (directory / "pubspec.yaml").write_text(
+                    "flutter:\n  assets:\n    - assets/lesson.txt\n", encoding="utf-8")
+                (directory / "assets/lesson.txt").write_bytes(directory.name.encode("ascii"))
+            sdk = parent / "android-sdk"
+            build_tools = sdk / "build-tools/36.0.0"
+            build_tools.mkdir(parents=True)
+            aapt, apksigner = build_tools / "aapt", build_tools / "apksigner"
+            for tool in (aapt, apksigner):
+                tool.write_text("fixture binary is never executed\n", encoding="utf-8")
+            elf = bytearray(OhosPackageContractTests.arm64_elf())
+            struct.pack_into("<H", elf, 18, 183 if arch == "arm64-v8a" else 62)
+            struct.pack_into("<Q", elf, 112, 16384)
+            members = {f"lib/{arch}/{name}": bytes(elf) for name in (
+                "libqfli_mysqld_exec.so", "libqfli_mysql_launcher_exec.so", "libqfli_mysql_bridge.so",
+                "libc++_shared.so", "libflutter.so", "libapp.so", "libqfli_sqlite.so")}
+            members.update({f"assets/mysql-{arch}.json": "{}", f"assets/mysql-{arch}.zip": b"runtime fixture",
+                            "assets/flutter_assets/assets/lesson.txt": b"qflistudio-sql",
+                            "assets/flutter_assets/packages/qfli_studio_core/assets/lesson.txt": b"qflistudio-core"})
+            apk = root / "build/app/outputs/flutter-apk/app-release.apk"
+            apk.parent.mkdir(parents=True)
+            apk.write_bytes(OhosPackageContractTests.archive_bytes(members))
+            reports = parent / "reports"
+            reports.mkdir()
+            badging = "package: name='com.azurekiln.qfli.sqlab' versionCode='1' versionName='1.0.0'\nsdkVersion:'28'\n"
+            context = SimpleNamespace(platform="android", arch=arch, manifest={}, reports=reports,
+                                      command=mock.Mock(side_effect=[badging, "Verified using v2 scheme\n"]))
+            with mock.patch.object(app_build, "ROOT", root), \
+                    mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk), "ANDROID_SDK_ROOT": str(sdk)}):
+                yield SimpleNamespace(context=context, apk=apk, aapt=aapt, apksigner=apksigner,
+                                      members=members, badging=badging)
+
+    def test_inspect_mobile_binds_apk_identity_signature_native_and_source_assets(self):
+        for arch in ("arm64-v8a", "x86_64"):
+            with self.subTest(arch=arch), self.fixture(arch) as fixture:
+                context = fixture.context
+                self.assertEqual(fixture.apk, app_build.inspect_mobile(context))
+                self.assertEqual([
+                    mock.call([fixture.aapt, "dump", "badging", fixture.apk], "apk-package-id"),
+                    mock.call([fixture.apksigner, "verify", "--verbose", "--print-certs", fixture.apk], "apk-signature"),
+                ], context.command.call_args_list)
+                self.assertEqual("com.azurekiln.qfli.sqlab", context.manifest["androidApplicationId"])
+                self.assertEqual(2, context.manifest["assetCountVerified"])
+                self.assertEqual(7, len(context.manifest["nativeLibraries"]))
+                self.assertTrue(all(item["path"].startswith(f"lib/{arch}/") for item in context.manifest["nativeLibraries"]))
+                self.assertEqual(context.manifest["nativeLibraries"],
+                                 json.loads((context.reports / "native-libraries.json").read_text(encoding="utf-8")))
+
+    def test_inspect_mobile_rejects_missing_sdk_tools_before_commands(self):
+        for name in ("aapt", "apksigner"):
+            with self.subTest(tool=name), self.fixture() as fixture:
+                getattr(fixture, name).unlink()
+                with self.assertRaisesRegex(RuntimeError, name):
+                    app_build.inspect_mobile(fixture.context)
+                fixture.context.command.assert_not_called()
+
+    def test_inspect_mobile_rejects_foreign_or_missing_id_before_signature_check(self):
+        for badging in ("package: name='com.example.foreign' versionCode='1'\n",
+                        "package: name='com.azurekiln.qfli.sqlab.integrationtest' versionCode='1'\n",
+                        "application: label='QFLISQLab'\n"):
+            with self.subTest(badging=badging), self.fixture() as fixture:
+                fixture.context.command.side_effect = [badging]
+                with self.assertRaises(RuntimeError):
+                    app_build.inspect_mobile(fixture.context)
+                fixture.context.command.assert_called_once_with(
+                    [fixture.aapt, "dump", "badging", fixture.apk], "apk-package-id")
+                self.assertNotIn("androidApplicationId", fixture.context.manifest)
+
+    def test_inspect_mobile_keeps_native_asset_and_signature_failures_fatal(self):
+        for case in ("native", "oracle-resource", "asset", "signature"):
+            with self.subTest(case=case), self.fixture() as fixture:
+                if case == "native":
+                    del fixture.members["lib/arm64-v8a/libqfli_sqlite.so"]
+                elif case == "oracle-resource":
+                    del fixture.members["assets/mysql-arm64-v8a.zip"]
+                elif case == "asset":
+                    fixture.members["assets/flutter_assets/assets/lesson.txt"] = b"foreign source bytes"
+                else:
+                    fixture.context.command.side_effect = [fixture.badging, RuntimeError("signature verification failed")]
+                fixture.apk.write_bytes(OhosPackageContractTests.archive_bytes(fixture.members))
+                with self.assertRaises(RuntimeError):
+                    app_build.inspect_mobile(fixture.context)
+                self.assertNotIn("nativeLibraries", fixture.context.manifest)
+                self.assertFalse((fixture.context.reports / "native-libraries.json").exists())
 
 
 @unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")

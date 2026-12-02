@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -33,6 +34,15 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("android", "ios", "ohos", "linux", "windows", "macos")
 ANDROID_TARGETS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+ANDROID_APPLICATION_ID = "com.azurekiln.qfli.sqlab"
+OHOS_BUNDLE_NAME = "com.azurekiln.qfli.sql"
+OHOS_ENTRY_MODULE = "entry"
+OHOS_ABI = "arm64-v8a"
+OHOS_REQUIRED_LIBRARIES = (
+    "libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so",
+    "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so",
+)
+OHOS_PERMISSIONS = ("ohos.permission.INTERNET", "ohos.permission.READ_PASTEBOARD")
 MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "arm64": (2, 183), "x86_64": (2, 62), "x64": (2, 62)}
 SIGNING = {
     "android": "debug_key_for_testing_not_store_release",
@@ -724,6 +734,15 @@ def build(context):
         "ios": ["ipa", *common, "--no-pub", "--no-codesign"],
     }.get(context.platform, [context.platform, *common, "--no-pub"])
     context.flutter("build", *command, name="application-build", env=env)
+    if context.platform == "ohos":
+        app_path = build_ohos_app(context, env)
+        hap_path = ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap"
+        required_file(hap_path)
+        context.manifest["ohosOutputs"] = {
+            "hap": {"path": str(hap_path), "sha256": digest(hap_path)},
+            "app": {"path": str(app_path), "sha256": digest(app_path)},
+            "unsigned": True,
+        }
     for name, expected in context.manifest.get("protectedSources", {}).items():
         if digest(ROOT / name) != expected:
             raise RuntimeError(f"Build unexpectedly changed protected source: {name}")
@@ -861,6 +880,197 @@ def inspect_assets(context, names, read):
     context.manifest["assetCountVerified"] = len(receipts)
 
 
+def android_application_id(badging):
+    match = re.search(r"(?m)^package: name='([^']+)'(?:\s|$)", badging)
+    if not match:
+        raise RuntimeError("Android APK manifest has no parseable package ID")
+    package_id = match.group(1)
+    if package_id != ANDROID_APPLICATION_ID:
+        raise RuntimeError(f"Android APK package ID differs from the release ID: {package_id}")
+    return package_id
+
+
+def inspect_zip_entries(package, label):
+    infos = package.infolist()
+    names = [info.filename for info in infos]
+    if len(names) != len(set(names)):
+        raise RuntimeError(f"Duplicate entries in {label}")
+    for info in infos:
+        name = info.filename
+        trimmed = name[:-1] if name.endswith("/") else name
+        if not trimmed or any(part in ("", ".", "..") for part in trimmed.split("/")):
+            raise RuntimeError(f"Unsafe archive entry in {label}: {name}")
+        try:
+            relative_path(name)
+        except ValueError as error:
+            raise RuntimeError(f"Unsafe archive entry in {label}: {name}") from error
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise RuntimeError(f"Symlink archive entry in {label}: {name}")
+    damaged = package.testzip()
+    if damaged:
+        raise RuntimeError(f"Corrupt archive entry in {label}: {damaged}")
+    return names
+
+
+def inspect_ohos_hap(context, package):
+    names = inspect_zip_entries(package, "OHOS HAP")
+    if ".pages.info" in names:
+        raise RuntimeError("OHOS HAP contains signing metadata; an unsigned HAP is required")
+    if names.count("module.json") != 1 or names.count("pack.info") != 1:
+        raise RuntimeError("OHOS HAP must contain exactly one module.json and pack.info")
+    module = json.loads(package.read("module.json"))
+    application = module.get("app", {})
+    module_info = module.get("module", {})
+    if application.get("bundleName") != OHOS_BUNDLE_NAME:
+        raise RuntimeError("OHOS HAP bundle name differs from the SQL application ID")
+    if module_info.get("name") != OHOS_ENTRY_MODULE or module_info.get("type") != OHOS_ENTRY_MODULE:
+        raise RuntimeError("OHOS HAP does not identify the expected entry module")
+    if application.get("debug") is not False or application.get("buildMode") != "release":
+        raise RuntimeError("OHOS HAP is not an unsigned release build")
+    packed_identity = json.loads(package.read("pack.info"))
+    if packed_identity.get("summary", {}).get("app", {}).get("bundleName") != OHOS_BUNDLE_NAME:
+        raise RuntimeError("OHOS HAP pack.info bundle name differs from module.json")
+    permission_items = module_info.get("requestPermissions")
+    if not isinstance(permission_items, list) or any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in permission_items):
+        raise RuntimeError("OHOS HAP permission declarations are malformed")
+    permissions = sorted(item["name"] for item in permission_items)
+    if permissions != list(OHOS_PERMISSIONS):
+        raise RuntimeError("OHOS HAP permission set differs from the offline product contract")
+
+    libraries = {}
+    abis = set()
+    for name in names:
+        if not name.startswith("libs/") or not name.endswith(".so"):
+            continue
+        parts = name.split("/")
+        if len(parts) != 3:
+            raise RuntimeError(f"Unexpected OHOS native library path: {name}")
+        _, abi, filename = parts
+        abis.add(abi)
+        data = package.read(name)
+        libraries[name] = {
+            **inspect_elf(data, "arm64"),
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    if abis != {OHOS_ABI}:
+        raise RuntimeError(f"OHOS HAP native ABI set differs from {OHOS_ABI}: {sorted(abis)}")
+    for filename in OHOS_REQUIRED_LIBRARIES:
+        path = f"libs/{OHOS_ABI}/{filename}"
+        if path not in libraries:
+            raise RuntimeError(f"Required OHOS native library absent: {path}")
+    runtimes = [name for name in names if name.endswith("resources/rawfile/mysql/runtime.json")]
+    if len(runtimes) != 1:
+        raise RuntimeError("OHOS HAP must contain exactly one Oracle runtime manifest")
+    inspect_assets(context, names, package.read)
+    return {"bundleName": OHOS_BUNDLE_NAME, "module": OHOS_ENTRY_MODULE, "abi": OHOS_ABI,
+            "permissions": permissions, "nativeLibraries": libraries,
+            "assetCountVerified": context.manifest["assetCountVerified"], "entryCount": len(names)}
+
+
+def inspect_ohos_app(context, app_path, expected_hap):
+    required_file(app_path)
+    if not zipfile.is_zipfile(app_path):
+        raise RuntimeError("Hvigor assembleApp output is not a ZIP .app archive")
+    with zipfile.ZipFile(app_path) as package:
+        names = inspect_zip_entries(package, "OHOS APP")
+        if ".pages.info" in names:
+            raise RuntimeError("OHOS APP contains signing metadata; an unsigned APP is required")
+        pack_infos = [name for name in names if PurePosixPath(name).name == "pack.info"]
+        if len(pack_infos) != 1:
+            raise RuntimeError("OHOS APP must contain exactly one pack.info")
+        packed_identity = json.loads(package.read(pack_infos[0]))
+        if packed_identity.get("summary", {}).get("app", {}).get("bundleName") != OHOS_BUNDLE_NAME:
+            raise RuntimeError("OHOS APP bundle name differs from the SQL application ID")
+        hap_names = [name for name in names if name.lower().endswith(".hap")]
+        if len(hap_names) != 1:
+            raise RuntimeError("OHOS APP must contain exactly one entry HAP")
+        embedded_hap = package.read(hap_names[0])
+        standalone_sha256 = digest(required_file(expected_hap))
+        embedded_sha256 = hashlib.sha256(embedded_hap).hexdigest()
+        if embedded_sha256 != standalone_sha256:
+            raise RuntimeError("OHOS APP entry HAP differs from the standalone unsigned HAP")
+        with zipfile.ZipFile(io.BytesIO(embedded_hap)) as hap:
+            hap_report = inspect_ohos_hap(context, hap)
+        standalone_report = context.manifest.get("ohosHapInspection")
+        if not isinstance(standalone_report, dict) or hap_report != standalone_report:
+            raise RuntimeError("OHOS APP entry HAP differs from the standalone HAP inspection")
+    return {"bundleName": OHOS_BUNDLE_NAME, "nestedHap": hap_names[0],
+            "nestedHapSha256": hashlib.sha256(embedded_hap).hexdigest(),
+            "standaloneHapSha256": standalone_sha256,
+            "nestedHapInspection": hap_report, "entryCount": len(names)}
+
+
+def copy_ohos_packages(context, hap_source, app_source, destination, base):
+    destination = Path(destination)
+    expected = context.manifest.get("ohosOutputs", {})
+    sources = {"hap": Path(hap_source), "app": Path(app_source)}
+    extensions = {"hap": ".hap", "app": ".app"}
+    inventory = {}
+    for kind, source in sources.items():
+        required_file(source)
+        expected_digest = expected.get(kind, {}).get("sha256")
+        if not HEX64.fullmatch(str(expected_digest or "")) or digest(source) != expected_digest:
+            raise RuntimeError(f"Unsigned OHOS {kind.upper()} changed after inspection")
+        target = destination / f"{base}-unsigned{extensions[kind]}"
+        if target.exists():
+            raise RuntimeError(f"Refusing to overwrite an OHOS package output: {target.name}")
+        shutil.copy2(source, target)
+        copied_digest = digest(target)
+        if copied_digest != expected_digest:
+            raise RuntimeError(f"Copied OHOS {kind.upper()} differs from the inspected output")
+        inventory[kind] = {"path": "packages/" + target.name, "size": target.stat().st_size, "sha256": copied_digest}
+    if set(inventory) != {"hap", "app"}:
+        raise RuntimeError("OHOS release package inventory must contain exactly one HAP and one APP")
+    context.manifest.setdefault("ohosOutputs", {})["packages"] = inventory
+    return inventory
+
+
+def ohos_app_outputs():
+    root = ROOT / "build/ohos/app"
+    if not root.is_dir():
+        return []
+    return sorted(path for path in root.glob("*.app") if path.is_file())
+
+
+def build_ohos_app(context, env):
+    if context.manifest.get("ohosProfile", {}).get("unsigned") is not True:
+        raise RuntimeError("OHOS APP build requires the sanitized unsigned profiles")
+    toolchain_receipt = context.manifest.get("inputs", {}).get("ohosTools", {})
+    if toolchain_receipt.get("sha256") != context.lock["ohosTools"]["sha256"]:
+        raise RuntimeError("OHOS APP build requires the pinned command-line tools receipt")
+    toolchain_root = context.work / "ohos-tools/command-line-tools"
+    sdk_home = toolchain_root / "sdk"
+    if Path(os.environ.get("HOS_SDK_HOME", "")).resolve() != sdk_home.resolve():
+        raise RuntimeError("OHOS SDK environment differs from the pinned application toolchain")
+    project_hvigor = ROOT / "ohos/hvigorw"
+    if project_hvigor.exists() or project_hvigor.is_symlink():
+        raise RuntimeError("Unexpected project-local hvigorw wrapper could override the pinned OHOS tool")
+    hvigor = toolchain_root / "bin/hvigorw"
+    selected_hvigor = shutil.which("hvigorw")
+    if not hvigor.is_file() or not selected_hvigor or Path(selected_hvigor).resolve() != hvigor.resolve():
+        raise RuntimeError("PATH does not select hvigorw from the pinned OHOS command-line tools")
+    if ohos_app_outputs():
+        raise RuntimeError("Refusing to use or overwrite a pre-existing OHOS APP output")
+    context.flutter("build", "app", "--release", "--target", "lib/main.dart", "--no-pub", "--no-codesign",
+                    "--target-platform", "ohos-arm64", name="ohos-assemble-app", env=env)
+    outputs = ohos_app_outputs()
+    expected_output = ROOT / "build/ohos/app/ohos-default-unsigned.app"
+    if outputs != [expected_output]:
+        raise RuntimeError(f"Expected only the current unsigned APP at {expected_output.relative_to(ROOT)}, found {len(outputs)} candidates")
+    app = required_file(expected_output)
+    if app.is_symlink():
+        raise RuntimeError("Hvigor APP output must be a regular file, not a symlink")
+    if not zipfile.is_zipfile(app):
+        raise RuntimeError("Hvigor assembleApp output is not a ZIP .app archive")
+    context.manifest["ohosAppBuild"] = {
+        "task": "assembleApp", "invocation": "flutter build app --release --target lib/main.dart --no-pub --no-codesign --target-platform ohos-arm64",
+        "tool": str(hvigor), "toolchainRoot": str(toolchain_root), "output": str(app), "unsigned": True,
+    }
+    context.save()
+    return app
+
+
 def inspect_mobile(context):
     if context.platform == "android":
         source = required_file(ROOT / "build/app/outputs/flutter-apk/app-release.apk")
@@ -868,37 +1078,59 @@ def inspect_mobile(context):
         prefix = f"lib/{context.arch}/"
     else:
         source = required_file(ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap")
-        libraries = ("libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so", "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so")
-        prefix = "libs/arm64-v8a/"
+        app_path = Path(context.manifest.get("ohosAppBuild", {}).get("output", ""))
+        if not app_path.is_file():
+            raise RuntimeError("Inspected OHOS APP output is missing")
+        if digest(source) != context.manifest.get("ohosOutputs", {}).get("hap", {}).get("sha256"):
+            raise RuntimeError("Unsigned OHOS HAP changed after the application build")
+        if digest(app_path) != context.manifest.get("ohosOutputs", {}).get("app", {}).get("sha256"):
+            raise RuntimeError("Unsigned OHOS APP changed after assembleApp")
+        with zipfile.ZipFile(source) as hap:
+            hap_inspection = inspect_ohos_hap(context, hap)
+        context.manifest["ohosHapInspection"] = hap_inspection
+        app_inspection = inspect_ohos_app(context, app_path, source)
+        context.manifest["ohosAppInspection"] = app_inspection
+        context.manifest["checksRun"] += ["ohos_unsigned_release_hap_identity_native_assets_permissions",
+                                           "ohos_unsigned_app_identity_nested_hap"]
+        context.manifest["ohosUnsigned"] = True
+        context.manifest["ohosBundleName"] = OHOS_BUNDLE_NAME
+        context.manifest["nativeLibraries"] = [
+            {"path": path, **inspection}
+            for path, inspection in hap_inspection["nativeLibraries"].items()
+        ]
+        write_json(context.reports / "native-libraries.json", context.manifest["nativeLibraries"])
+        return source, app_path
+
     receipts = []
     with zipfile.ZipFile(source) as package:
         names = package.namelist()
         if len(names) != len(set(names)):
-            raise RuntimeError("Duplicate entries in application package")
+            raise RuntimeError("Duplicate entries in Android APK")
         for name in names:
-            if name.startswith("libs/" if context.platform == "ohos" else "lib/") and name.endswith(".so") and not name.startswith(prefix):
+            if name.startswith("lib/") and name.endswith(".so") and not name.startswith(prefix):
                 raise RuntimeError(f"Unexpected packaged ABI: {name}")
         for name in libraries:
             target = prefix + name
             if target not in names:
                 raise RuntimeError(f"Required native library absent: {target}")
-            receipts.append({"path": target, **inspect_elf(package.read(target), context.arch if context.platform == "android" else "arm64", android=context.platform == "android")})
-        if context.platform == "android":
-            for suffix in (f"assets/mysql-{context.arch}.json", f"assets/mysql-{context.arch}.zip"):
-                if suffix not in names:
-                    raise RuntimeError(f"Missing Android Oracle resources: {suffix}")
-            sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
-            tools = sorted((sdk / "build-tools").glob("*/apksigner*"))
-            if not tools:
-                raise RuntimeError("Android build-tools apksigner is required")
-            context.command([tools[-1], "verify", "--verbose", "--print-certs", source], "apk-signature")
-        else:
-            if not any(name.endswith("resources/rawfile/mysql/runtime.json") for name in names):
-                raise RuntimeError("Missing OHOS Oracle runtime.json")
-            if names.count(prefix + "libqfli_sql.so") != 1:
-                raise RuntimeError("OHOS must contain exactly one SQLite native library")
+            receipts.append({"path": target, **inspect_elf(package.read(target), context.arch, android=True)})
+        for suffix in (f"assets/mysql-{context.arch}.json", f"assets/mysql-{context.arch}.zip"):
+            if suffix not in names:
+                raise RuntimeError(f"Missing Android Oracle resources: {suffix}")
+        sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
+        tools = sorted((sdk / "build-tools").glob("*/apksigner*"))
+        if not tools:
+            raise RuntimeError("Android build-tools apksigner is required")
+        aapt = tools[-1].parent / "aapt"
+        if not aapt.is_file():
+            raise RuntimeError("Android build-tools aapt is required to verify the APK package ID")
+        badging = context.command([aapt, "dump", "badging", source], "apk-package-id")
+        package_id = android_application_id(badging)
+        context.manifest["androidApplicationId"] = package_id
+        context.command([tools[-1], "verify", "--verbose", "--print-certs", source], "apk-signature")
         inspect_assets(context, names, package.read)
     write_json(context.reports / "native-libraries.json", receipts)
+    context.manifest["nativeLibraries"] = receipts
     return source
 
 
@@ -1115,10 +1347,12 @@ def inspect(context):
         shutil.rmtree(temporary)
     temporary.mkdir()
     base = f"QFLISQLab-{version}-{context.platform}-{context.arch}"
-    if context.platform in ("android", "ohos"):
+    if context.platform == "android":
         source = inspect_mobile(context)
-        suffix = "-unsigned" if context.platform == "ohos" else ""
-        shutil.copy2(source, temporary / (base + suffix + PACKAGE_SUFFIXES[context.platform]))
+        shutil.copy2(source, temporary / (base + PACKAGE_SUFFIXES[context.platform]))
+    elif context.platform == "ohos":
+        hap_source, app_source = inspect_mobile(context)
+        copy_ohos_packages(context, hap_source, app_source, temporary, base)
     elif context.platform == "ios":
         source = inspect_apple(context)
         destination = temporary / (base + "-unsigned.xcarchive.zip")
@@ -1182,6 +1416,13 @@ def finalize(context, job_status):
             actual = {p.relative_to(context.output).as_posix() for p in (context.output / "packages").rglob("*") if p.is_file()}
             if actual != {p["path"] for p in packages}:
                 raise RuntimeError("Package inventory changed after inspection")
+            if context.platform == "ohos":
+                ohos_packages = context.manifest.get("ohosOutputs", {}).get("packages", {})
+                if set(ohos_packages) != {"hap", "app"}:
+                    raise RuntimeError("Successful OHOS finalization requires one HAP and one APP")
+                for kind, entry in ohos_packages.items():
+                    if entry not in packages:
+                        raise RuntimeError(f"OHOS {kind.upper()} is absent from the application package inventory")
             for entry in packages:
                 path = required_file(context.output / entry["path"])
                 if path.stat().st_size != entry["size"] or digest(path) != entry["sha256"]:
@@ -1201,6 +1442,7 @@ def finalize(context, job_status):
     shutil.copy2(context.lock_path, context.reports / "app_inputs.used.lock.json")
     context.save()
     write_checksums(context.output)
+    verify_checksums(context.output)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(f"### {context.artifact}\n\nInspected CI package, not device acceptance.\n\nSigning: `{SIGNING[context.platform]}`.\n\n")

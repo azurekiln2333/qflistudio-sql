@@ -166,6 +166,13 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   as FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET and records both values. Never --ci.
 - Linux: the Oracle generic tarball is QFLI_ORACLE_HOME. The runner's MySQL is
   not an input.
+- `extract_archive(archive, destination)` accepts a repeated TAR directory
+  only when both records are DIRTYPE with size zero and empty linkname, and
+  the existing target and its path components remain real directories inside
+  the extraction root. Skip the repeat without changing the first extraction
+  or metadata. Oracle's Linux minimal archive repeats its `bin` directory.
+  Duplicate files, links, type changes and malformed directory records still
+  fail with archive/member and previous/current type/link/size diagnostics.
 - Desktop install: native/mysql/desktop installs under QFLI_MYSQL_INSTALL_DIR.
   The Flutter Windows runner's install prefix is a generator expression, so
   native/windows passes an absolute destination, including for ARCHIVE.
@@ -237,8 +244,11 @@ Run the app helper suite on hosted Windows/macOS and Linux. Round-trip raw ZIP
 member bytes and assert the original name survives until validation. Capture
 successful finalization stdout and bind each receipt hash/size to the actual
 fixture package. Changed or missing packages and checksum failures emit no
-successful receipt. Preserve fail-closed tar and protected Xcode checks; a
-diagnostic message does not authorize accepting a duplicate or changed file.
+successful receipt. TAR fixtures must accept a repeated empty directory around
+an unchanged child without re-extraction. Reject duplicate files, links, type
+changes, nonempty/link-bearing directory headers, unsafe paths and targets
+redirected through links. Keep protected Xcode source checks fail-closed.
+Diagnostic evidence alone does not authorize accepting changed package bytes.
 
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.

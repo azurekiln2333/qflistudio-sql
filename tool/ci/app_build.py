@@ -328,6 +328,47 @@ def extract_archive(archive, destination):
                 relative_path(member.name)
                 if member.name in seen:
                     previous = seen[member.name]
+                    repeated_empty_directory = (
+                        previous.type == tarfile.DIRTYPE
+                        and previous.size == 0
+                        and previous.linkname == ""
+                        and member.type == tarfile.DIRTYPE
+                        and member.size == 0
+                        and member.linkname == ""
+                    )
+                    if repeated_empty_directory:
+                        member_path = relative_path(member.name)
+                        destination_root = destination.resolve(strict=True)
+                        try:
+                            destination_mode = destination.lstat().st_mode
+                        except OSError:
+                            destination_mode = 0
+                        real_directory = stat.S_ISDIR(destination_mode) and not stat.S_ISLNK(destination_mode)
+                        target = destination
+                        for part in member_path.parts:
+                            target = target / part
+                            try:
+                                mode = target.lstat().st_mode
+                            except OSError:
+                                real_directory = False
+                                break
+                            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                                real_directory = False
+                                break
+                        if real_directory:
+                            try:
+                                resolved_target = target.resolve(strict=True)
+                            except OSError:
+                                real_directory = False
+                            else:
+                                expected_target = destination_root.joinpath(*member_path.parts)
+                                real_directory = (
+                                    resolved_target == expected_target
+                                    and resolved_target.is_relative_to(destination_root)
+                                )
+                        if real_directory:
+                            # Keep the first directory extraction and its metadata.
+                            continue
                     raise ValueError(
                         f"Duplicate tar member in {Path(archive).name}: {member.name!r}; "
                         f"previous(type={previous.type!r}, linkname={previous.linkname!r}, size={previous.size}); "

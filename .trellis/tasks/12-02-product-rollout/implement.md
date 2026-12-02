@@ -150,6 +150,45 @@ Hosted checkpoint b0abbc27963b8f56787e892cf6e67d0503db863c:
   into gh-readable logs. Artifact API digests are archive hashes; they cannot
   substitute for APK/HAP/APP byte hashes. No package acceptance is recorded.
 
+Hosted diagnostics checkpoint d0ad1c0da2c292b8d4d52956aa654845b7bc5158:
+
+- Cloud run 46853793343 succeeded: 108 Python contracts, Windows/macOS helper
+  suites with 56 tests each, zero Flutter analysis issues, 268 Flutter passes
+  and 34 skips. The optional dispatch-only resolver was skipped.
+- Targeted Linux run 46854226922, job 143366697279, rejected a repeated
+  `mysql-8.4.6-linux-glibc2.28-x86_64-minimal/bin` member in Oracle's matching
+  minimal binary archive. At 09:48:52 UTC both records were directory type
+  `b'5'`, size zero and empty linkname. Source archive extraction had passed.
+- The evidence-backed repair permits only idempotent genuine empty directory
+  repeats at real confined directory targets. It preserves first extraction
+  metadata and rejects duplicate files, links, type changes and malformed
+  directory records. Hosted regressions cover acceptance and refusal cases.
+- Targeted iOS run 46856437645 follows the completed Linux dispatch so their
+  shared branch concurrency does not cancel either diagnostic. Its exact
+  protected-source diff and package result remain pending.
+- The complete PR application/native runs remain necessary. Targeted
+  diagnostics and helper success do not establish full rollout acceptance.
+- Independent static review approved the frozen repeated-directory fix and
+  hosted regressions. The review caught and corrected macOS parent-directory
+  alias handling and a test that mocked is_symlink instead of lstat.
+- Native run 46853793349 completed successfully with all six jobs. App run
+  46853793351 completed with successful same-run producers, handoff and resolver.
+  Android x86_64 job 143404781207 published app-android-x86_64 artifact
+  15597220133. Its receipt binds source 644ede502c1a79c7c432cb01caa54150a04a1f12,
+  core 8e031313ffc8d531c5a6b4d131f721f35da04c86 and run attempt 1. Package
+  packages/QFLISQLab-1.0.0-android-x86_64.apk has size 46663373 and SHA-256
+  1c5664338d32c469c917923b3941131402b13f29dbecd0822909ce57d8b2f979.
+- Android arm64 job 143404781102 failed while Maven Central returned HTTP 429
+  for Kotlin dependencies. Windows job 143404781111 failed during pub get
+  because Git could not check out preserved dependency paths exceeding the
+  Windows path limit. OHOS job 143404781046 failed ELF inspection; exact member
+  identity/type needs investigation. These are separate from producer proof.
+- iOS diagnostic 46856437645 built an unsigned archive before the source guard
+  rejected CocoaPods-generated project wiring. The visible scoped diff contains
+  framework/group/configuration/script additions and unchanged-ID indentation.
+  Preparation must be explicit and validated before any protected baseline is
+  advanced. Do not suppress or restore away a post-build source change.
+
 ## Deferred approved work
 
 The separate cross-app toolchain request follows this rollout. Its source is

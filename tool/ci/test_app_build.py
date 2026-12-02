@@ -114,19 +114,48 @@ class AppBuildContractTests(unittest.TestCase):
             self.assertEqual(destination, app_build.extract_archive(archive, destination))
             self.assertEqual(contents, (destination / member.name).read_bytes())
 
-    def test_extract_tar_rejects_duplicate_files_and_directories_with_details(self):
-        for directory in (False, True):
-            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as temporary:
+    def test_extract_tar_skips_repeated_empty_directories_without_reextracting_children(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "fixture.tar"
+            directory = tarfile.TarInfo("oracle/bin")
+            directory.type, directory.mode, directory.mtime = tarfile.DIRTYPE, 0o755, 123
+            repeated = tarfile.TarInfo(directory.name)
+            repeated.type, repeated.mode, repeated.mtime = tarfile.DIRTYPE, 0o700, 456
+            member = tarfile.TarInfo("oracle/bin/runtime.bin")
+            contents = b"verified runtime bytes"
+            member.size = len(contents)
+            with tarfile.open(archive, "w") as package:
+                package.addfile(directory)
+                package.addfile(member, io.BytesIO(contents))
+                package.addfile(repeated)
+                package.addfile(repeated)
+            destination = root / "output"
+            extract = tarfile.TarFile.extract
+            with mock.patch.object(tarfile.TarFile, "extract", autospec=True, side_effect=extract) as extracted:
+                self.assertEqual(destination, app_build.extract_archive(archive, destination))
+            records = [call.args[1] for call in extracted.call_args_list]
+            self.assertEqual([directory.name, member.name], [record.name for record in records])
+            self.assertEqual((0o755, 123), (records[0].mode, records[0].mtime))
+            self.assertEqual(contents, (destination / member.name).read_bytes())
+
+    def test_extract_tar_rejects_duplicate_files_links_and_type_changes_with_details(self):
+        cases = ((tarfile.REGTYPE, tarfile.REGTYPE), (tarfile.REGTYPE, tarfile.DIRTYPE),
+                 (tarfile.DIRTYPE, tarfile.REGTYPE), (tarfile.DIRTYPE, tarfile.SYMTYPE),
+                 (tarfile.DIRTYPE, tarfile.LNKTYPE))
+        for first_type, second_type in cases:
+            with self.subTest(first=first_type, second=second_type), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 archive = root / "fixture.tar"
-                name = "oracle/runtime" if directory else "oracle/data.bin"
+                name = "oracle/runtime"
                 members = []
                 with tarfile.open(archive, "w") as package:
-                    for contents in (b"old", b"newest"):
+                    for kind, contents in ((first_type, b"old"), (second_type, b"newest")):
                         member = tarfile.TarInfo(name)
-                        member.type = tarfile.DIRTYPE if directory else tarfile.REGTYPE
-                        member.size = 0 if directory else len(contents)
-                        package.addfile(member, None if directory else io.BytesIO(contents))
+                        member.type = kind
+                        member.size = len(contents) if kind == tarfile.REGTYPE else 0
+                        member.linkname = "oracle/elsewhere" if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE) else ""
+                        package.addfile(member, io.BytesIO(contents) if kind == tarfile.REGTYPE else None)
                         members.append(member)
                 destination = root / "output"
                 with self.assertRaises(ValueError) as raised:
@@ -137,10 +166,85 @@ class AppBuildContractTests(unittest.TestCase):
                     self.assertIn(
                         f"{label}(type={member.type!r}, linkname={member.linkname!r}, size={member.size})",
                         message)
-                if directory:
+                if first_type == tarfile.DIRTYPE:
                     self.assertTrue((destination / name).is_dir())
                 else:
                     self.assertEqual(b"old", (destination / name).read_bytes())
+
+    def test_extract_tar_rejects_nonempty_or_linked_directory_headers_on_either_record(self):
+        for malformed_index in (0, 1):
+            for field, value in (("size", 7), ("linkname", "oracle/elsewhere")):
+                with self.subTest(record=malformed_index, field=field), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    archive, destination = root / "fixture.tar", root / "output"
+                    records = [tarfile.TarInfo("oracle/bin"), tarfile.TarInfo("oracle/bin")]
+                    for record in records:
+                        record.type = tarfile.DIRTYPE
+                    setattr(records[malformed_index], field, value)
+                    package = mock.MagicMock()
+                    package.__iter__.return_value = iter(records)
+                    package.extract.side_effect = lambda member, target, **kwargs: (Path(target) / member.name).mkdir(parents=True)
+                    with mock.patch.object(app_build.zipfile, "is_zipfile", return_value=False), \
+                            mock.patch.object(app_build.tarfile, "open") as opened, \
+                            self.assertRaises(ValueError) as raised:
+                        opened.return_value.__enter__.return_value = package
+                        app_build.extract_archive(archive, destination)
+                    self.assertIn("Duplicate tar member", str(raised.exception))
+                    self.assertEqual(1, package.extract.call_count)
+
+    def test_extract_tar_rejects_duplicate_directory_when_target_is_missing_file_or_linked(self):
+        for target_kind in ("missing", "file", "symlink", "parent_symlink", "destination_symlink"):
+            with self.subTest(target=target_kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                archive, destination = root / "fixture.tar", root / "output"
+                records = [tarfile.TarInfo("oracle/bin"), tarfile.TarInfo("oracle/bin")]
+                for record in records:
+                    record.type = tarfile.DIRTYPE
+                package = mock.MagicMock()
+                package.__iter__.return_value = iter(records)
+                target = destination / "oracle/bin"
+
+                def extract(member, target_directory, **kwargs):
+                    target.parent.mkdir(parents=True)
+                    if target_kind == "file":
+                        target.write_bytes(b"foreign file")
+                    elif target_kind != "missing":
+                        target.mkdir()
+
+                package.extract.side_effect = extract
+                lstat = Path.lstat
+                linked_path = {
+                    "symlink": target,
+                    "parent_symlink": target.parent,
+                    "destination_symlink": destination,
+                }.get(target_kind)
+
+                def target_lstat(path, *args, **kwargs):
+                    if path == linked_path:
+                        return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777)
+                    return lstat(path, *args, **kwargs)
+
+                with mock.patch.object(app_build.zipfile, "is_zipfile", return_value=False), \
+                        mock.patch.object(app_build.tarfile, "open") as opened, \
+                        mock.patch.object(Path, "lstat", autospec=True, side_effect=target_lstat), \
+                        self.assertRaises(ValueError) as raised:
+                    opened.return_value.__enter__.return_value = package
+                    app_build.extract_archive(archive, destination)
+                self.assertIn("Duplicate tar member", str(raised.exception))
+                self.assertEqual(1, package.extract.call_count)
+
+    def test_extract_tar_rejects_unsafe_member_before_extraction(self):
+        for name in ("../outside", "/absolute", "C:/absolute", "a\\b"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                archive = root / "fixture.tar"
+                member = tarfile.TarInfo(name)
+                member.type = tarfile.DIRTYPE
+                with tarfile.open(archive, "w") as package:
+                    package.addfile(member)
+                with mock.patch.object(tarfile.TarFile, "extract") as extract, self.assertRaises(ValueError):
+                    app_build.extract_archive(archive, root / "output")
+                extract.assert_not_called()
 
     def test_protected_source_diagnostic_only_records_requested_git_diff(self):
         for phase in ("build", "inspect", "finalize"):

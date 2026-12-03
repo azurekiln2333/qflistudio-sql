@@ -840,13 +840,22 @@ def build(context):
     context.save()
 
 
-def inspect_elf(data, abi, *, android=False):
+def inspect_elf(data, abi, *, android=False, member=None):
     expected_class, machine = MACHINES[abi]
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4:6] != bytes((expected_class, 1)):
         raise RuntimeError(f"Expected matching little-endian ELF for {abi}")
     kind, actual_machine = struct.unpack_from("<HH", data, 16)
     if actual_machine != machine or kind not in (2, 3):
-        raise RuntimeError(f"Wrong ELF machine/type for {abi}")
+        type_names = {0: "ET_NONE", 1: "ET_REL", 2: "ET_EXEC", 3: "ET_DYN", 4: "ET_CORE"}
+        machine_names = {40: "EM_ARM", 62: "EM_X86_64", 183: "EM_AARCH64"}
+        actual_type = f"{type_names.get(kind, 'unknown')}({kind})"
+        actual_machine_name = f"{machine_names.get(actual_machine, 'unknown')}({actual_machine})"
+        expected_machine_name = f"{machine_names.get(machine, 'unknown')}({machine})"
+        location = f" in {member!r}" if member is not None else ""
+        raise RuntimeError(
+            f"Wrong ELF machine/type for {abi}{location}: "
+            f"expected type ET_EXEC(2) or ET_DYN(3), machine {expected_machine_name}; "
+            f"actual type {actual_type}, machine {actual_machine_name}")
     if expected_class == 2:
         if len(data) < 64:
             raise RuntimeError("Truncated ELF64 header")
@@ -1045,7 +1054,7 @@ def inspect_ohos_hap(context, package):
         abis.add(abi)
         data = package.read(name)
         libraries[name] = {
-            **inspect_elf(data, "arm64"),
+            **inspect_elf(data, "arm64", member=name),
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         }

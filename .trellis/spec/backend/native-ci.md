@@ -189,6 +189,12 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   NUL truncation, then apply duplicate, traversal and symlink checks. Hosted
   fixtures must create raw malformed ZIP names; a platform ZIP writer can
   otherwise normalize away the unsafe input before the validator sees it.
+- `inspect_elf(data, abi, *, android=False, member=None)` keeps ELF validation
+  fail-closed. HAP callers supply the archive member. Type/machine errors report
+  that member and numeric/named actual and expected values, so hosted logs
+  identify the rejected library without downloading an artifact. A wrong-machine
+  HAP fixture must reject with that complete diagnostic; do not relax the ABI
+  requirement merely because HAP/APP assembly succeeded.
 - After final checksum verification, print one `QFLI_PACKAGE_RECEIPT ` JSON
   line: `schema:1`, artifact, platform, sourceCommit, coreCommit, runId,
   runAttempt and the verified packages array of path/size/sha256 records.

@@ -477,6 +477,21 @@ class OhosPackageContractTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(self.archive_bytes(members))) as package, self.assertRaises(RuntimeError):
                     app_build.inspect_ohos_hap(fixture.context, package)
 
+    def test_hap_elf_mismatch_reports_member_actual_and_expected_header(self):
+        with self.fixture() as fixture:
+            member = "libs/arm64-v8a/libapp.so"
+            wrong = bytearray(self.arm64_elf())
+            struct.pack_into("<H", wrong, 18, 62)
+            fixture.members[member] = bytes(wrong)
+            with zipfile.ZipFile(io.BytesIO(self.archive_bytes(fixture.members))) as package:
+                with self.assertRaises(RuntimeError) as raised:
+                    app_build.inspect_ohos_hap(fixture.context, package)
+            self.assertEqual(
+                "Wrong ELF machine/type for arm64 in 'libs/arm64-v8a/libapp.so': "
+                "expected type ET_EXEC(2) or ET_DYN(3), machine EM_AARCH64(183); "
+                "actual type ET_DYN(3), machine EM_X86_64(62)",
+                str(raised.exception))
+
     def test_hap_rejects_missing_or_malformed_metadata(self):
         for name in ("module.json", "pack.info"):
             for malformed in (False, True):

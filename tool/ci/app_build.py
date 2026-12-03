@@ -1641,7 +1641,8 @@ def verify_tree(source, destination):
 
 def inspect_ios_sqlite_exports(context, executable):
     # The static pod links into Runner, and Dart uses DynamicLibrary.process().
-    # Release stripping removes nlist entries read by nm, not dyld's exports.
+    # Inspect the runtime export trie after the configured non-global strip.
+    # Default executable stripping can prune this trie as well as nlist symbols.
     output = context.command(
         ["xcrun", "dyld_info", "-arch", "arm64", "-exports", executable], "ios-sqlite-exports")
     lines = [line.strip() for line in output.splitlines() if line.strip()] if isinstance(output, str) else []

@@ -197,6 +197,8 @@ jobs:
           mkdir -p "$reports"
           python -m unittest discover -s tool/ci -p test_app_build.py -v 2>&1 \
             | tee "$reports/ci-helper-tests.log"
+          python -m unittest discover -s tool/ci -p test_ios_link_policy.py -v 2>&1 \
+            | tee "$reports/ios-link-policy-tests.log"
       - name: Install Linux application build tools
         if: matrix.platform == 'linux'
         run: |

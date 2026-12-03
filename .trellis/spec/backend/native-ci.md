@@ -373,6 +373,21 @@ not execute the fixture or prove the SQL application's exports or SQLite
 behavior. Actual iOS package inspection, assets, source guard, archive
 roundtrip and verified package receipt must still succeed.
 
+Set `STRIP_STYLE = "non-global"` on the iOS Runner target's Debug, Profile
+and Release configurations. Default executable stripping can prune the dyld
+export trie; retaining static archive objects with `-u` does not protect
+exports from that later operation. Apple's `strip -N` deliberately preserves
+dyld exports while discarding nlist, so that parser fixture does not reproduce
+Xcode's default All Symbols strip policy. Non-Global Symbols uses `strip -x`.
+Keep unrelated target settings and protected PBX identities unchanged.
+
+The separate hosted Darwin policy test compiles an arm64 iPhoneOS fixture
+using the real podspec roots and dead stripping. Inspect its exports before
+strip, require the default-strip copy to fail the mandatory-export gate, and
+require the `strip -x` copy to retain all mandatory exports. Never execute the
+fixture. Both the cloud platform helper and app helper steps must discover
+`test_ios_link_policy.py`; Linux-only discovery skips its real Apple test.
+
 After `strip -N`, require zero nlist symbols, not a zero-length string table.
 Apple's 64-bit writer can retain zero-filled alignment bytes. When LC_SYMTAB
 exists, require decimal symoff/stroff/strsize, bound the symbol offset and

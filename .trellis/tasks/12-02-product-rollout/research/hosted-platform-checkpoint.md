@@ -135,3 +135,21 @@ The x64 artifact ID is `15747545147`. Arm64 artifact `15748447645` has
 and expiry `2026-12-17T16:17:12Z`. Archive and DMG digests are distinct.
 These receipts bind the PR merge/core/run/attempt above. They establish
 packaging, not installation, device execution or central release signing.
+
+## iOS stripping repair and stronger hosted regression
+
+The source review identified a missing Runner strip policy. Flutter's official
+legacy FFI-plugin guide directs the iOS Runner target to change Strip Style
+from All Symbols to Non-Global Symbols. Apple's cctools `misc/strip.c` at
+`e0d56624eca2a76c2ace4c21850df9e666de4ca5`, blob
+`268ac8a7f6a14b9b00d55ac75d28c666cc0ab94e`, calls `prune_trie` for default
+executable stripping. Its condition excludes `strip_all_nlists` (`-N`) and
+`xflag` (`-x`). Thus the existing successful `-N` smoke did not model the
+application's default strip mode.
+
+The repair sets non-global stripping on Runner's three configurations. A new
+hosted-only iPhoneOS static fixture checks exports before stripping, requires
+default stripping to lose a required export, and requires `-x` to preserve
+all mandatory exports. Both existing macOS helper entrypoints discover the
+new test. The application still must pass the exact Runner arm64 export gate
+and package inspection on the new immutable head.

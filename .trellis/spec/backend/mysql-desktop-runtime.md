@@ -89,6 +89,17 @@ to @loader_path and remove native RPATHs. @executable_path is incorrect for the
 bridge dlopened in the outer Flutter executable. Reject SDKs requiring a newer
 OS than Runner's declared target; do not silently change deployment settings.
 
+Before rewriting a moved Oracle library, retain its verified SDK source-to-copy
+map and original digest. Resolve missing loader-relative references against
+that exact source layout. Oracle's plugin/debug copies can retain a lib/ load
+path: use the canonical SDK lib/<same-name> context only when its recorded input
+digest equals the plugin copy. Every resulting dependency must have a recorded,
+existing target inside the helper. Reject ambiguous targets, external source
+links and missing mappings; a matching basename alone is insufficient. The final
+bundle-only dependency validator does not use this source-layout fallback.
+Hosted synthetic Mach-O tests cover both source layouts, computed relocation,
+final closure and each refusal case. Run test_bundle.py in the cloud contract job.
+
 Sign libraries/plugins, then executables and helper apps before outer Runner
 signing. The helper only inherits sandbox permissions. Runner owns network
 client/server entitlements for the private Unix socket; do not disable library

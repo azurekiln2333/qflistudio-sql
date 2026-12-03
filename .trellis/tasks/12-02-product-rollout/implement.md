@@ -189,6 +189,37 @@ Hosted diagnostics checkpoint d0ad1c0da2c292b8d4d52956aa654845b7bc5158:
   Preparation must be explicit and validated before any protected baseline is
   advanced. Do not suppress or restore away a post-build source change.
 
+## Hosted desktop and Apple repair progress
+
+- `50ecbfaeb991e52e4526a98f1a6fb82ef17db52d` adds source-mapped Oracle macOS
+  dependency relocation with input digest equality and unchanged final closure.
+  Cloud `47034042396` identified one ambiguity fixture that resolved in the
+  primary bundle context before exercising the fallback. `706538a` corrects
+  that fixture; all 22 bundle contracts then passed.
+- `7758c9744f95f1909ac489cb3be7b6d1a3a8691e` exposes complete bounded redacted
+  protected-source diffs and fixed public Apple integration text. It preserves
+  the protected project byte guard. Cloud `47039251872` found one Windows
+  fixture translating LF to CRLF; `d17324c` uses explicit fixture bytes.
+- Exact `d17324caae69b4011dfc8bfb888b2a7609cfdaf0` cloud `47041586894` passed:
+  123 helper contracts, 22 macOS bundle contracts, 69 helper tests on each of
+  Windows/macOS, actionlint and Flutter analysis/full tests (268 passes,
+  34 skips). Native `47041586923` and app `47041587012` remain pending.
+- Targeted iOS `47039285859` is bound to `7758c97`. Its native input, handoff
+  and resolver succeeded. App job `144032894437` built a 191.2 MB unsigned
+  archive, then rejected CocoaPods changes to the protected iOS project.
+  The full 14,244-byte diagnostic block and public integration files are now
+  readable in job logs; CocoaPods version is 1.17.0. Review the portable PBX
+  diff and lockfile before committing. The failed package is not accepted.
+- Exact Flutter `62357a93d653bf844f730bb1f4b7cc9e2139d14e` source was served by
+  GitHub's flutter/flutter commit/file APIs, with tree
+  `1c4e3831755502ca55316cad61fadbd0bbbd5b1c` and CPF-Flutter merge metadata.
+  Independent review confirms build app routes to assembleApp and prefers a
+  project-local hvigorw; the committed helper rejects that override. This
+  resolves the earlier source-proof gap, not hosted OHOS package acceptance.
+- Commit portable Podfiles, xcconfig includes and workspace references from
+  that pinned source. PBX and lockfile changes still require the hosted diff.
+  Keep the source guard and original package identities intact.
+
 ## Deferred approved work
 
 Hosted checkpoint f345e3d2969819e6f9acbae788be5b3a14e98844:
@@ -217,7 +248,7 @@ com.azurekiln.qfli.sql.toolchain and a real PIE driver, preserving both app IDs.
 Next confirmed one query descriptor and one engine token per platform:
 engine=sqlite requires options.engine=sqlite; reject mysql, and select
 statement/script only from queryModes. This needs no schema change.
-The current frozen contract is revision 1 amendment 2 at
+The amendment 2 contract review covered
 9e74ae678acf87573700161c38bc83e4aa09334f, design blob
 e791debc8f9518009ba3b412461cce8ca1244cae. Exact Git-object review covers its
 design/implementation delta and amendment2-review-receipt. Amendment 1 at
@@ -230,6 +261,19 @@ the complete private snapshot lease (32 MiB, 4096 files, 64 components), separat
 from SDK assets. SQL traverses search-only ancestors with confined no-follow
 checks. No new release schema alternative or implementation acceptance follows
 from the contract receipt. Exact ACK was sent to Next w6D:p1.
+The current frozen contract is revision 1 amendment 3 at
+`2ceb001003b4185b01544242116bb7fb0d07e1e4`, design blob
+`8117175f49c174d190b340e29d4851a4bc8dba34`. Independent exact-object review
+read the full amendment delta, review receipt and canonical vectors (blob
+`e08296014837f5095f462db3e62af126d8a6bb85`) and found no SQL-owned blocker.
+Query descriptors require a nonempty unique statement/script queryModes array;
+other actions omit it. Preserve array order and require options.mode membership.
+Recursive canonical string escaping and Unicode scalar key order follow the
+four exact byte/digest vectors. Compiled-driver ABI mismatch is pre-accept;
+escaped semantic NUL is accepted then rejected as bad_request. Snapshot, lease,
+OHOS and release rules are unchanged. The HTTP draft remains unfrozen.
+SQL sent the exact contract ACK to Next. Core and Next confirmed their green
+implementation/UID harness/uploader/verifier pins remain undelivered.
 Core's green codec/catalog/shared receiver SHA is pending. Next owns the hosted
 caller-UID execution gate; central release owns signing and final immutable
 receipt validation. Wrappers and packaging can proceed after rollout, while

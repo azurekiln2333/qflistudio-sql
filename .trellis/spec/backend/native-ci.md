@@ -293,6 +293,21 @@ dependency pins or disabling platform jobs.
   build. Correct: inspect the hosted integration diff, commit reviewed portable
   source, and require the next hosted build to preserve that committed source.
 
+### Portable CocoaPods integration source
+
+Commit both platform Podfiles from the pinned Flutter revision, the optional
+Pods-Runner Debug/Release includes before the generated Flutter include, and
+the relative `group:Pods/Pods.xcodeproj` workspace reference. Keep generated
+Pods directories and environment-specific Flutter configuration ignored.
+Flutter `62357a93d653bf844f730bb1f4b7cc9e2139d14e` supplies the iOS template
+blob `620e46eba607b0032bd7eee691b0f40df44b4c5d`, macOS template
+`ff5ddb3b8bdcd02db4e59cb12b3488f81ea0bb09` and integration logic
+`00614acd8422ec1575eec3d89472cbda7f53b9e8`. Preserve native build hooks,
+application identities and deployment targets. Review actual hosted PBX
+integration and Podfile.lock text before committing them. Reusing CocoaPods
+objects is not evidence of byte-stable serialization; the hosted source guard
+must still pass on the committed project.
+
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.
 Correct: add it to app_inputs.lock.json and read it from there.

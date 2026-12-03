@@ -215,7 +215,9 @@ class NativeValidationTest(unittest.TestCase):
     def test_conflicting_original_and_duplicate_contexts_are_ambiguous(self):
         dependency, loader, _ = self.stage_fido()
         self.stage_oracle("lib/plugin/lib/libcrypto.3.dylib",
-                          "PlugIns/lib/libcrypto.3.dylib", macho())
+                          "Frameworks/plugin-libcrypto.3.dylib", macho())
+        with self.assertRaisesRegex(ValueError, "Unresolved or external"):
+            bundle.dependency_path(dependency, loader, self.contents, [])
         with self.assertRaisesRegex(ValueError, "Ambiguous Oracle SDK dependency"):
             self.resolve_relocation(dependency, loader)
 

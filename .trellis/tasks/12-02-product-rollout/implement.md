@@ -222,6 +222,14 @@ Hosted diagnostics checkpoint d0ad1c0da2c292b8d4d52956aa654845b7bc5158:
 
 ## Deferred approved work
 
+The next checkpoint is `fc7d3b72ecb0b76542be6c729e55a4a844036e93`, with
+cloud `47052739572` and native `47052739587` successful. App `47052739569`
+produced verified Linux, Windows and both Android packages. OHOS and Apple
+failures remain explicit in `research/hosted-platform-checkpoint.md`, with
+immutable source/job identities and package hashes. Main `51669f2` now includes
+the three user READMEs and developer notes; the docs branch and temporary
+worktrees were closed out under the preservation policy. PR #1 remains open.
+
 Hosted checkpoint f345e3d2969819e6f9acbae788be5b3a14e98844:
 
 - Cloud 46873763111 and Native 46873763081 succeeded. Application 46873763126

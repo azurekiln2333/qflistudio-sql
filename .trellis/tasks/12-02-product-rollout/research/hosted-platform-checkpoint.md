@@ -1,0 +1,67 @@
+# Hosted platform checkpoint and remaining repairs
+
+## Source and workflow identity
+
+- PR head: `fc7d3b72ecb0b76542be6c729e55a4a844036e93`.
+- Main/base: `51669f2627a718353c1accb014281cc92c49dfeb`.
+- Built PR merge: `ce74e7d4dc4411bdf0e347af9a8e116b1b00f74e`.
+- Core: `8e031313ffc8d531c5a6b4d131f721f35da04c86`.
+- Cloud `47052739572` succeeded, including all selected helper and Flutter jobs.
+- Native `47052739587` succeeded with all six jobs, including handoff.
+- App `47052739569`, attempt 1: all same-run producers, handoff
+  `144118781630` and resolver `144120052043` succeeded.
+
+## Verified package receipts
+
+The following receipts were emitted after checksum verification in app job
+logs. All bind the built PR merge, core and app run/attempt above. These are
+package results, not installation, device or formal signing acceptance.
+
+| Platform/job | Package | Size | SHA-256 |
+| --- | --- | --- | --- |
+| Linux / 144120521911 | packages/QFLISQLab-1.0.0-linux-x64.deb | 98112826 | 824533cc3d3801d7d9376e22cbe02fd9269554cc1be65226ed782eddf3b3ceb9 |
+| Windows / 144120521754 | packages/QFLISQLab-1.0.0-windows-x64-setup.exe | 73573459 | 46e8d4845c228fd10d0868612c6e93e457f215498fce96821bd6606fa58266e0 |
+| Android x86_64 / 144120521729 | packages/QFLISQLab-1.0.0-android-x86_64.apk | 46663465 | edaf5d65996a6498a38e7fcbc8e38df17df3e23825704c1684a780dd8d0ab95d |
+| Android arm64 / 144120521783 | packages/QFLISQLab-1.0.0-android-arm64-v8a.apk | 46132915 | 7d3508d6c014fac91571f99944ac1c018b8efd155ed4874600a49f56ad78cb40 |
+
+The artifact API separately reports APK artifact IDs `15701371821` and
+`15701881869`, Linux `15700762092` and Windows `15700342317`. Artifact archive
+digests are distinct from the per-package hashes above.
+
+## Concrete failures
+
+- OHOS job `144120521743` built HAP/APP but failed inspection at
+  2026-12-03T08:45:01Z: `libs/x86_64/libqfli_git.so` contains EM_X86_64 (62),
+  while the selected package requires EM_AARCH64 (183). Pinned Git dependency
+  `697291a27818612ae9dc53d83d4f99fa5887908e` tracks both ABI libraries.
+  Entry compilation ABI filters did not filter prebuilt HAR libraries.
+- macOS x64 job `144120521747` failed its build source guard at
+  2026-12-03T08:56:54Z after CocoaPods changed the protected project. The full
+  portable diff and public lock are available in the diagnostic log.
+- Targeted iOS run `47052929755`, attempt 1, built the exact PR head rather
+  than its merge source. Job `144091470316` built Runner.xcarchive (191.2 MB)
+  and passed the build source guard. Inspection failed at 07:54:25Z because
+  nm did not report the SQLite bridge export. It did not reach the later
+  inspection source check. There is no accepted iOS package artifact.
+
+## Root causes and prevention
+
+These are cross-layer and implicit-assumption failures: native compilation
+filters do not define HAR packaging, stripped nlist is not the dyld lookup
+table, and generated CocoaPods integration was absent from reviewed source.
+The earlier iOS wiring repair fixed the source guard and exposed the separate
+export inspection failure; it did not prove callable exports.
+
+Retain fail-closed ELF and source checks. Add consumer packaging exclusions,
+require the retained Git library, inspect exact Runner dyld exports, retain
+every mandatory Dart linker root, and commit reviewed portable macOS wiring.
+Hosted source contracts and the Darwin symbol-format smoke shorten feedback;
+new exact-head real package results remain the acceptance gate.
+
+## Documentation and preservation
+
+Three user READMEs and developer notes are published on main `51669f2`.
+The merged docs branch was removed after ancestry verification. Both README
+worktrees were detached and moved intact under Temp/ARecyclerBin. The primary
+feature branch, user `icon/`, prior detached CLAUDE worktree and all receipts
+remain preserved. PR #1 is open; rollout and cross-app delivery are unfinished.

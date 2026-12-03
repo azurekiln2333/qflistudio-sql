@@ -308,6 +308,45 @@ integration and Podfile.lock text before committing them. Reusing CocoaPods
 objects is not evidence of byte-stable serialization; the hosted source guard
 must still pass on the committed project.
 
+### OHOS consumer ABI filtering
+
+An arm64 externalNativeOptions.abiFilters setting controls compilation, not
+prebuilt libraries contributed by HAR dependencies. The pinned Git plugin at
+697291a27818612ae9dc53d83d4f99fa5887908e contains both arm64 and x86_64 outputs.
+Use entry buildOption.nativeLib.filter.excludes with `armeabi-v7a/**` and
+`x86_64/**`. Hvigor 6.26.4 matches these patterns against paths relative to
+each libs directory, including HAR inputs. Do not prefix these with `libs/`.
+
+Keep the arm64 libqfli_git.so mandatory alongside SQLite, MySQL and Flutter
+libraries. Inspect every ELF and require the complete HAP ABI set to equal
+arm64-v8a; removing unwanted libraries must never hide a missing wanted one.
+The nested APP HAP must pass the same checks and equal the standalone HAP bytes.
+Hosted contracts cover filter preservation through sanitization, missing Git,
+foreign machine/type, foreign directory with arm64 bytes and nested equality.
+Only a real pinned-toolchain HAP/APP job proves Hvigor applied the filter.
+
+### iOS static SQLite exports
+
+The SQLite pod is static and Dart resolves its functions with
+DynamicLibrary.process(). Inspect the arm64 Runner executable itself with
+`xcrun dyld_info -arch arm64 -exports <Runner>` after lipo validates arm64.
+Release nlist stripping makes nm insufficient for this runtime lookup contract.
+Require the exact image/architecture header and one regular nonzero definition
+of every mandatory bridge/SQLite symbol in lib/sqlite_ffi.dart. Undefined,
+indirect/re-export, annotated, duplicate, malformed and absent entries fail.
+Do not search unrelated frameworks or substitute debug symbols as a fallback.
+
+Keep native/apple/podspec.rb linker roots aligned with mandatory Dart lookups,
+including sqlite3_set_authorizer and sqlite3_libversion. sqlite3_error_offset
+is optional and is not part of this mandatory set. Preserve inherited linker
+flags, both Apple platform settings and the protected project byte checks.
+
+The hosted macOS helper test builds a tiny static fixture with these linker
+roots, strips its nlist and checks the real dyld_info output parser. It does
+not execute the fixture or prove the SQL application's exports or SQLite
+behavior. Actual iOS package inspection, assets, source guard, archive
+roundtrip and verified package receipt must still succeed.
+
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.
 Correct: add it to app_inputs.lock.json and read it from there.

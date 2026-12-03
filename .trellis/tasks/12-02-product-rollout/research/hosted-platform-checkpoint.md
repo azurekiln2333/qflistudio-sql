@@ -65,3 +65,29 @@ The merged docs branch was removed after ancestry verification. Both README
 worktrees were detached and moved intact under Temp/ARecyclerBin. The primary
 feature branch, user `icon/`, prior detached CLAUDE worktree and all receipts
 remain preserved. PR #1 is open; rollout and cross-app delivery are unfinished.
+
+## Reviewed Apple integration and smoke follow-up
+
+macOS integration commit `cc9c698221b297ccd0b548fa6fb0469bc3fc86f1`
+contains the independently reviewed PBX and portable Podfile.lock. The full
+240-line PBX diff equals the logged diff from job `144120521747` line for
+line. PBX blob is `9985aba363881dd4a7bf2a2931fe3d07bcd683ef`; lock blob is
+`1f5383eb8490281d9374b0595c1590d3d489b352`. This source review preserves IDs,
+Oracle/Flutter build phases and deployment/signing settings. A new hosted
+build must still prove source stability and successful DMG inspection.
+
+Cloud run `47094071110` at `32020842f075a61e012207dff2bbc9d19664aec5`
+passed Linux contracts (137 tests, one Darwin-only skip), 22 bundle tests,
+Windows helpers and Flutter validation. macOS job `144210286042` ran 77
+tests with one failure: the new stripped-Mach-O smoke required strsize zero.
+Its actual LC_SYMTAB had nsyms 0, symoff/stroff 16872 and strsize 8. The
+production dyld inspector was not reached by that failed smoke.
+
+The reviewed correction retains zero nlist symbols and validates decimal
+table fields, image bounds and NUL padding before the unchanged production
+dyld call. P2 and P5 traced Apple's cctools strip.c blob
+`268ac8a7f6a14b9b00d55ac75d28c666cc0ab94e` at revision
+`e0d56624eca2a76c2ace4c21850df9e666de4ca5`: the 64-bit empty string table
+retains alignment padding; zero-size truncation applies only to 32-bit.
+P5 and the independent Codex check found no source blocker. The next hosted
+smoke and real iOS/OHOS/macOS package results remain required.

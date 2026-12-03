@@ -347,6 +347,14 @@ not execute the fixture or prove the SQL application's exports or SQLite
 behavior. Actual iOS package inspection, assets, source guard, archive
 roundtrip and verified package receipt must still succeed.
 
+After `strip -N`, require zero nlist symbols, not a zero-length string table.
+Apple's 64-bit writer can retain zero-filled alignment bytes. When LC_SYMTAB
+exists, require decimal symoff/stroff/strsize, bound the symbol offset and
+complete string range by the fixture image length, and verify the bounded
+padding is NUL. Do not hardcode a padding length. Always run the production
+dyld export inspector after these assertions; a stripped fixture alone does
+not prove its required exports survived.
+
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.
 Correct: add it to app_inputs.lock.json and read it from there.

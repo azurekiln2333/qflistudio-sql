@@ -664,7 +664,15 @@ class IosPackageInspectionTests(unittest.TestCase):
             self.assertLessEqual(len(symtabs), 1)
             if symtabs:
                 self.assertRegex(symtabs[0], r"(?m)^\s*nsyms\s+0\s*$")
-                self.assertRegex(symtabs[0], r"(?m)^\s*strsize\s+0\s*$")
+                fields = dict(re.findall(r"(?m)^\s*(symoff|stroff|strsize)\s+([0-9]+)\s*$", symtabs[0]))
+                self.assertEqual({"symoff", "stroff", "strsize"}, set(fields))
+                symoff, stroff, strsize = (int(fields[name]) for name in ("symoff", "stroff", "strsize"))
+                image = executable.read_bytes()
+                self.assertLessEqual(symoff, len(image))
+                self.assertLessEqual(stroff + strsize, len(image))
+                # strip -N can leave zero-filled alignment padding in an empty
+                # 64-bit string table; nsyms, not strsize, proves nlist removal.
+                self.assertEqual(b"\0" * strsize, image[stroff:stroff + strsize])
             app_build.inspect_ios_sqlite_exports(context, executable)
 
     def test_static_pod_in_stripped_runner_uses_arm64_dyld_exports_and_packages_roundtrip(self):

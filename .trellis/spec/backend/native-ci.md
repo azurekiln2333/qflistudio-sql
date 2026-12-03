@@ -166,6 +166,11 @@ tool/ci/test_app_build.py and tool/ci/app_inputs.lock.json.
   as FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET and records both values. Never --ci.
 - Linux: the Oracle generic tarball is QFLI_ORACLE_HOME. The runner's MySQL is
   not an input.
+- Hosted Windows enables and verifies `git config --global core.longpaths true`
+  after application checkout and before the pinned core/Flutter dependency
+  checkouts. Preserve pinned source paths instead of pruning long dependency
+  paths. Linux installs `libsecret-1-dev` for flutter_secure_storage_linux's
+  `libsecret-1>=0.18.4` pkg-config requirement.
 - `extract_archive(archive, destination)` accepts a repeated TAR directory
   only when both records are DIRTYPE with size zero and empty linkname, and
   the existing target and its path components remain real directories inside
@@ -249,6 +254,10 @@ an unchanged child without re-extraction. Reject duplicate files, links, type
 changes, nonempty/link-bearing directory headers, unsafe paths and targets
 redirected through links. Keep protected Xcode source checks fail-closed.
 Diagnostic evidence alone does not authorize accepting changed package bytes.
+Workflow source contracts require the Windows-only long-path step before core
+checkout and Flutter bootstrap, and the Linux-only libsecret development package.
+Missing either prerequisite must be repaired on hosted runners without changing
+dependency pins or disabling platform jobs.
 
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.

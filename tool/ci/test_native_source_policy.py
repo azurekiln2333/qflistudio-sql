@@ -81,6 +81,24 @@ class WorkflowArtifactContractTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertRegex(workflow, r"(?m)^  pull_request:\n    branches: \[main\]$")
 
+    def test_windows_git_long_paths_are_enabled_before_flutter_dependency_checkout(self):
+        step = self._step_block(self.app_workflow, "Enable Windows Git long paths")
+        self.assertIn("        if: matrix.platform == 'windows'", step)
+        self.assertIn("git config --global core.longpaths true", step)
+        self.assertIn('test "$(git config --global --get core.longpaths)" = true', step)
+        self.assertLess(self.app_workflow.index(step),
+                        self.app_workflow.index("      - name: Check out the pinned shared core"))
+        self.assertLess(self.app_workflow.index(step),
+                        self.app_workflow.index("      - name: Bootstrap the pinned Flutter-OH SDK"))
+        self.assertLess(self.app_workflow.index(step),
+                        self.app_workflow.index("      - name: Build the application"))
+
+    def test_linux_build_prerequisites_include_secure_storage_secret_service_headers(self):
+        step = self._step_block(self.app_workflow, "Install Linux application build tools")
+        self.assertIn("        if: matrix.platform == 'linux'", step)
+        self.assertIn("sudo apt-get install -y", step)
+        self.assertIn("libsecret-1-dev", step)
+
     def test_native_matrix_matches_supported_64_bit_android_targets(self):
         match = re.search(r"(?m)^        abi: \[([^]]+)\]$", self.native_workflow)
         self.assertIsNotNone(match)

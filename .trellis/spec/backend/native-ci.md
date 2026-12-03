@@ -286,6 +286,9 @@ dependency pins or disabling platform jobs.
 - Hosted tests: assert the diff prefix and suffix beyond 12,000 characters,
   token/URL/credential redaction, allowlist exclusion, byte-boundary behavior,
   linked/nonregular inputs and preservation of the original build error.
+  Write diagnostic fixtures with explicit line endings when asserting exact
+  output bytes; Windows text writes otherwise translate LF to CRLF while the
+  production diagnostic intentionally preserves the decoded file contents.
 - Wrong: accept CocoaPods mutations by replacing the protected digest after
   build. Correct: inspect the hosted integration diff, commit reviewed portable
   source, and require the next hosted build to preserve that committed source.

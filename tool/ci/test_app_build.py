@@ -327,8 +327,9 @@ class AppBuildContractTests(unittest.TestCase):
         with self.apple_text_fixture() as (root, stdout, stderr):
             (root / "ios").mkdir()
             (root / "macos").mkdir()
-            (root / "ios/Podfile").write_text(
-                "platform :ios\nAuthorization: Bearer pod-secret-value\n", encoding="utf-8")
+            # Raw diagnostic decoding preserves fixture newlines on every host.
+            (root / "ios/Podfile").write_bytes(
+                b"platform :ios\nAuthorization: Bearer pod-secret-value\n")
             (root / "ios/Runner").mkdir()
             (root / "ios/Runner/Info.plist").write_text("unlisted integration text\n", encoding="utf-8")
             (root / "macos/Podfile").write_text("platform :osx", encoding="utf-8")

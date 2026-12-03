@@ -191,6 +191,18 @@ Hosted diagnostics checkpoint d0ad1c0da2c292b8d4d52956aa654845b7bc5158:
 
 ## Deferred approved work
 
+Hosted checkpoint f345e3d2969819e6f9acbae788be5b3a14e98844:
+
+- Cloud 46873763111 and Native 46873763081 succeeded. Application 46873763126
+  failed; both Android application jobs succeeded. Apple/OHOS/desktop repairs
+  remain required before merge.
+- Targeted Linux 46873822288 passed native staging, proving the repeated empty
+  TAR directory repair reached application compilation. CMake then rejected
+  missing `libsecret-1>=0.18.4` in flutter_secure_storage_linux. Add its hosted
+  development package, preserving all selected platform gates.
+- Windows needs Git long-path support before pinned dependency checkout. The
+  observed failure was `Filename too long`, not a reason to remove source.
+
 The separate cross-app toolchain request follows this rollout. Its source is
 ../qflistudio-next/.trellis/tasks/12-02-cross-app-toolchains/prd.md, section 4.
 SQL owns an Android toolchain module/artifact, OHOS receiver integration and
@@ -205,6 +217,19 @@ com.azurekiln.qfli.sql.toolchain and a real PIE driver, preserving both app IDs.
 Next confirmed one query descriptor and one engine token per platform:
 engine=sqlite requires options.engine=sqlite; reject mysql, and select
 statement/script only from queryModes. This needs no schema change.
+The current frozen contract is revision 1 amendment 2 at
+9e74ae678acf87573700161c38bc83e4aa09334f, design blob
+e791debc8f9518009ba3b412461cce8ca1244cae. Exact Git-object review covers its
+design/implementation delta and amendment2-review-receipt. Amendment 1 at
+a22773e89f6a04bfcb3006342c10da84fd1217cb remains authoritative for unchanged
+OHOS/capability/release boundaries. Android lease versions are canonical positive
+int64 decimal strings. Entry paths use the specified UTF-8/character limits.
+Separate pre-accept syntax/envelope rejection from accepted semantic errors;
+preserve fractional/exponent numeric tokens without integer coercion. Next owns
+the complete private snapshot lease (32 MiB, 4096 files, 64 components), separate
+from SDK assets. SQL traverses search-only ancestors with confined no-follow
+checks. No new release schema alternative or implementation acceptance follows
+from the contract receipt. Exact ACK was sent to Next w6D:p1.
 Core's green codec/catalog/shared receiver SHA is pending. Next owns the hosted
 caller-UID execution gate; central release owns signing and final immutable
 receipt validation. Wrappers and packaging can proceed after rollout, while

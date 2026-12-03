@@ -1140,6 +1140,167 @@ def inspect_ohos_hap(context, package):
             "assetCountVerified": context.manifest["assetCountVerified"], "entryCount": len(names)}
 
 
+OHOS_HAP_DIAGNOSTIC_MAX_BYTES = 256 * 1024
+OHOS_HAP_DIAGNOSTIC_PREFIX = "QFLI_OHOS_HAP_MISMATCH "
+
+
+def _ohos_diagnostic_member_name(name):
+    safe = redact(name)
+    safe = re.sub(r"(?i)(token|secret|password|key|storepass)([=:])[^/\\\\]+", r"\1\2[redacted]", safe)
+    safe = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@", r"\1[redacted]@", safe)
+    return "".join(char if ord(char) >= 32 and ord(char) != 127 else "?" for char in safe)[:200]
+
+
+def _ohos_hap_archive_snapshot(package, *, size, sha256):
+    # Call inspect_zip_entries first. It rejects unsafe, duplicate, linked and
+    # corrupt entries before this helper reads member data for diagnostics.
+    members = []
+    for info in package.infolist():
+        with package.open(info) as stream:
+            member_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        mode = info.external_attr >> 16
+        file_type = stat.S_IFMT(mode)
+        entry_type = {
+            stat.S_IFREG: "regular-file", stat.S_IFDIR: "directory",
+            stat.S_IFLNK: "symlink",
+        }.get(file_type, ("directory" if info.is_dir() else "file") if file_type == 0 else "other")
+        member_name_bytes = info.orig_filename.encode("utf-8", errors="replace")
+        members.append({
+            "name": _ohos_diagnostic_member_name(info.orig_filename),
+            "nameSha256": hashlib.sha256(member_name_bytes).hexdigest(),
+            "type": entry_type,
+            "crc32": f"{info.CRC:08x}",
+            "compressedSize": info.compress_size,
+            "uncompressedSize": info.file_size,
+            "memberSha256": member_sha256,
+            "compressionMethod": info.compress_type,
+            "flags": info.flag_bits,
+            "dateTime": list(info.date_time),
+            "createdBySystem": info.create_system,
+            "createdByVersion": info.create_version,
+            "minimumExtractVersion": info.extract_version,
+            "internalAttributes": info.internal_attr,
+            "externalAttributes": f"0x{info.external_attr:08x}",
+            "headerOffset": info.header_offset,
+            "extra": {"size": len(info.extra), "sha256": hashlib.sha256(info.extra).hexdigest()},
+            "comment": {"size": len(info.comment), "sha256": hashlib.sha256(info.comment).hexdigest()},
+        })
+    order_hash = hashlib.sha256()
+    for info in package.infolist():
+        encoded_name = info.orig_filename.encode("utf-8", errors="replace")
+        order_hash.update(len(encoded_name).to_bytes(4, "big"))
+        order_hash.update(encoded_name)
+    archive_comment = package.comment
+    return {
+        "size": size,
+        "sha256": sha256,
+        "entryCount": len(members),
+        "entryOrderSha256": order_hash.hexdigest(),
+        "centralDirectoryOffset": package.start_dir,
+        "archiveComment": {"size": len(archive_comment), "sha256": hashlib.sha256(archive_comment).hexdigest()},
+        "members": members,
+    }
+
+
+def _ohos_hap_mismatch_report(standalone, embedded):
+    standalone_members = {member["nameSha256"]: member for member in standalone["members"]}
+    embedded_members = {member["nameSha256"]: member for member in embedded["members"]}
+    standalone_names, embedded_names = set(standalone_members), set(embedded_members)
+    added = [embedded_members[key] for key in sorted(embedded_names - standalone_names)]
+    removed = [standalone_members[key] for key in sorted(standalone_names - embedded_names)]
+    comparisons = []
+    content_changes = metadata_changes = 0
+    for name in sorted(standalone_names & embedded_names):
+        first, second = standalone_members[name], embedded_members[name]
+        meaningful_first = {key: value for key, value in first.items() if key != "headerOffset"}
+        meaningful_second = {key: value for key, value in second.items() if key != "headerOffset"}
+        if meaningful_first == meaningful_second:
+            continue
+        same_payload = (first["memberSha256"], first["uncompressedSize"], first["type"]) == (
+            second["memberSha256"], second["uncompressedSize"], second["type"])
+        if not same_payload:
+            content_changes += 1
+            change = "payload-or-type-changed"
+        else:
+            metadata_changes += 1
+            change = "metadata-only"
+        comparisons.append({"change": change, "name": first["name"], "nameSha256": name,
+                            "standalone": first, "embedded": second})
+    comparisons.sort(key=lambda item: (item["change"] == "metadata-only", item["name"], item["nameSha256"]))
+    archive_metadata_changes = {
+        key: {"standalone": standalone[key], "embedded": embedded[key]}
+        for key in ("size", "entryCount", "entryOrderSha256", "centralDirectoryOffset", "archiveComment")
+        if standalone[key] != embedded[key]
+    }
+    if added or removed or content_changes:
+        classification = "member-content-difference"
+    elif metadata_changes:
+        classification = "metadata-only-difference"
+    elif archive_metadata_changes:
+        classification = "archive-only-byte-difference"
+    else:
+        classification = "unclassified-archive-byte-difference"
+    return {
+        "schema": 1,
+        "classification": classification,
+        "acceptance": "rejected-exact-byte-mismatch",
+        "memberPayloadsEqual": not (added or removed or content_changes),
+        "standalone": {key: value for key, value in standalone.items() if key != "members"},
+        "embedded": {key: value for key, value in embedded.items() if key != "members"},
+        "addedMemberCount": len(added),
+        "removedMemberCount": len(removed),
+        "addedMembers": added,
+        "removedMembers": removed,
+        "changedPayloadCount": content_changes,
+        "metadataOnlyMemberCount": metadata_changes,
+        "archiveMetadataChanges": archive_metadata_changes,
+        "totalComparedMembers": len(standalone_names & embedded_names),
+        "memberComparisons": comparisons,
+    }
+
+
+def _emit_ohos_hap_mismatch_diagnostic(report):
+    # Keep hosted logs useful but bounded even if an archive contains many
+    # changed members. Names and metadata hashes are safe; payload bytes are not emitted.
+    full_comparisons = len(report["memberComparisons"])
+    full_added = len(report["addedMembers"])
+    full_removed = len(report["removedMembers"])
+    while True:
+        report["omittedMemberComparisons"] = full_comparisons - len(report["memberComparisons"])
+        report["omittedAddedMembers"] = full_added - len(report["addedMembers"])
+        report["omittedRemovedMembers"] = full_removed - len(report["removedMembers"])
+        rendered = json.dumps(report, separators=(",", ":"), ensure_ascii=True)
+        if len((OHOS_HAP_DIAGNOSTIC_PREFIX + rendered + "\n").encode("utf-8")) <= OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+            print(OHOS_HAP_DIAGNOSTIC_PREFIX + rendered, flush=True)
+            return
+        if report["memberComparisons"]:
+            report["memberComparisons"] = report["memberComparisons"][:len(report["memberComparisons"]) // 2]
+        elif report["addedMembers"]:
+            report["addedMembers"] = report["addedMembers"][:len(report["addedMembers"]) // 2]
+        elif report["removedMembers"]:
+            report["removedMembers"] = report["removedMembers"][:len(report["removedMembers"]) // 2]
+        else:
+            minimal = {
+                "schema": 1,
+                "classification": report["classification"],
+                "acceptance": "rejected-exact-byte-mismatch",
+                "memberPayloadsEqual": report["memberPayloadsEqual"],
+                "standalone": report["standalone"],
+                "embedded": report["embedded"],
+                "addedMemberCount": report["addedMemberCount"],
+                "removedMemberCount": report["removedMemberCount"],
+                "changedPayloadCount": report["changedPayloadCount"],
+                "metadataOnlyMemberCount": report["metadataOnlyMemberCount"],
+                "totalComparedMembers": report["totalComparedMembers"],
+                "diagnosticTruncated": True,
+            }
+            rendered = json.dumps(minimal, separators=(",", ":"), ensure_ascii=True)
+            if len((OHOS_HAP_DIAGNOSTIC_PREFIX + rendered + "\n").encode("utf-8")) > OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+                raise RuntimeError("OHOS HAP diagnostic limit is too small for its summary")
+            print(OHOS_HAP_DIAGNOSTIC_PREFIX + rendered, flush=True)
+            return
+
+
 def inspect_ohos_app(context, app_path, expected_hap):
     required_file(app_path)
     if not zipfile.is_zipfile(app_path):
@@ -1158,9 +1319,35 @@ def inspect_ohos_app(context, app_path, expected_hap):
         if len(hap_names) != 1:
             raise RuntimeError("OHOS APP must contain exactly one entry HAP")
         embedded_hap = package.read(hap_names[0])
-        standalone_sha256 = digest(required_file(expected_hap))
+        standalone_path = required_file(expected_hap)
+        standalone_sha256 = digest(standalone_path)
+        standalone_size = standalone_path.stat().st_size
         embedded_sha256 = hashlib.sha256(embedded_hap).hexdigest()
         if embedded_sha256 != standalone_sha256:
+            # Validate both HAPs before diagnostic member reads. Unsafe names,
+            # duplicates, symlinks and CRC errors retain their own failures.
+            with zipfile.ZipFile(io.BytesIO(embedded_hap)) as hap, zipfile.ZipFile(standalone_path) as standalone:
+                inspect_zip_entries(hap, "embedded OHOS HAP")
+                inspect_zip_entries(standalone, "standalone OHOS HAP")
+                try:
+                    embedded_snapshot = _ohos_hap_archive_snapshot(
+                        hap, size=len(embedded_hap), sha256=embedded_sha256)
+                    standalone_snapshot = _ohos_hap_archive_snapshot(
+                        standalone, size=standalone_size, sha256=standalone_sha256)
+                    _emit_ohos_hap_mismatch_diagnostic(
+                        _ohos_hap_mismatch_report(standalone_snapshot, embedded_snapshot))
+                except Exception:
+                    # Do not print exception text: it can include raw ZIP names.
+                    fallback = OHOS_HAP_DIAGNOSTIC_PREFIX + json.dumps({
+                        "schema": 1, "diagnosticUnavailable": "snapshot-or-render-failed",
+                        "standalone": {"size": standalone_size, "sha256": standalone_sha256},
+                        "embedded": {"size": len(embedded_hap), "sha256": embedded_sha256},
+                    }, separators=(",", ":"))
+                    try:
+                        if len((fallback + "\n").encode("utf-8")) <= OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+                            print(fallback, flush=True)
+                    except Exception:
+                        pass
             raise RuntimeError("OHOS APP entry HAP differs from the standalone unsigned HAP")
         with zipfile.ZipFile(io.BytesIO(embedded_hap)) as hap:
             hap_report = inspect_ohos_hap(context, hap)

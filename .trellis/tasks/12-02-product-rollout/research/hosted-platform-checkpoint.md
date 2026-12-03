@@ -91,3 +91,47 @@ dyld call. P2 and P5 traced Apple's cctools strip.c blob
 retains alignment padding; zero-size truncation applies only to 32-bit.
 P5 and the independent Codex check found no source blocker. The next hosted
 smoke and real iOS/OHOS/macOS package results remain required.
+
+## ea1ebb4 hosted results and remaining mobile failures
+
+The exact PR head is `ea1ebb4ede1d994f06a7c8f26b8f2298d63ef603`.
+The built PR merge is `0c065822a5d26211ce7a1c7949c469d87c2fa292`, with
+ordered parents `[51669f2627a718353c1accb014281cc92c49dfeb,
+ea1ebb4ede1d994f06a7c8f26b8f2298d63ef603]`. Core remains
+`8e031313ffc8d531c5a6b4d131f721f35da04c86`.
+
+- Cloud `47124634877` succeeded. macOS helper `144317537790` ran 77 tests
+  successfully, including the real stripped-nlist smoke. The production dyld
+  parser saw all 20 fixture exports with nsyms 0 and strsize 8. This validates
+  the fixture and parser, not the application's linked exports.
+- Direct native `47124636015` succeeded on attempt 2. Attempt 1 x64 job
+  `144317531579` failed downloading the pinned MySQL source with curl 56 at
+  2026-12-03T14:16:40Z. The failed-job rerun preserved source and hash checks.
+- Full PR app `47124634868`, attempt 1, failed only iOS and OHOS. All native
+  producers, handoff `144355702294`, resolver `144358322852`, both Android,
+  both macOS, Windows and Linux package jobs succeeded.
+- OHOS `144360613517` failed at 2026-12-03T15:33:26Z: the APP entry HAP bytes
+  differ from the standalone unsigned HAP. No accepted HAP/APP receipt exists.
+  The prior foreign-ABI failure did not recur. The diagnostic patch preserves
+  exact equality, ZIP validation and finalization rejection. Its hosted member
+  report is still required before deciding the packaging repair.
+- Targeted dispatch `47130098425` built ea1ebb4 itself, separately from the PR
+  merge. iOS job `144410141071` built Runner and passed arm64 lipo, but its
+  actual dyld export trie contained only `__mh_execute_header`. At
+  2026-12-03T16:37:00Z the gate rejected missing `_qfli_sql_execute`. The same
+  job's 20-export fixture smoke passed. Actual application linking remains
+  the blocker; the successful fixture does not prove application exports.
+
+Both macOS package jobs preserved the tracked project and passed packaging:
+
+| Job | Package | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| 144360613575 | packages/QFLISQLab-1.0.0-macos-x64.dmg | 86489947 | 274a64d2389aa7f3c99672ce9e77a63a10c9eb9e0d4c0eec2aaadea4a80b3ecf |
+| 144360613430 | packages/QFLISQLab-1.0.0-macos-arm64.dmg | 82306245 | db0958e739512184c2768e0bf275c38dbd0773981dec3c0459e8b2a5b3802ad0 |
+
+The x64 artifact ID is `15747545147`. Arm64 artifact `15748447645` has
+82,547,914 archive bytes, digest
+`sha256:92dd7d5123f3e80e56e2f3b121a1c957d1954225aef8d08612725d5d8487ee54`
+and expiry `2026-12-17T16:17:12Z`. Archive and DMG digests are distinct.
+These receipts bind the PR merge/core/run/attempt above. They establish
+packaging, not installation, device execution or central release signing.

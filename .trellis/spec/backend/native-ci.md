@@ -325,6 +325,32 @@ Hosted contracts cover filter preservation through sanitization, missing Git,
 foreign machine/type, foreign directory with arm64 bytes and nested equality.
 Only a real pinned-toolchain HAP/APP job proves Hvigor applied the filter.
 
+### OHOS nested-HAP mismatch diagnostics
+
+- Scope: when the APP's entry HAP SHA-256 differs from the standalone HAP,
+  retain rejection and collect evidence before changing packaging policy.
+- Signatures: `inspect_ohos_app(context, app_path, expected_hap)` emits at most
+  one `QFLI_OHOS_HAP_MISMATCH ` JSON line before the existing mismatch error.
+  `_ohos_hap_archive_snapshot` only accepts an already validated ZIP reader.
+- Contract: include whole-file sizes/digests, member payload digests, CRC,
+  sizes, type, compression, timestamps, attributes and hashed extra/comments.
+  Compare raw-name digests so truncated or redacted display names cannot merge
+  distinct members. Do not log payload bytes. Limit the complete UTF-8 line,
+  including prefix and newline, to 256 KiB. Report omitted member counts.
+- Errors: validate both ZIPs before diagnostic reads. Unsafe names, duplicates,
+  links and CRC failures retain their validation errors. Snapshot/render/output
+  failure must retain the original HAP mismatch and never print exception text.
+  A bounded digest/size fallback may replace the detailed diagnostic.
+- Cases: identical bytes continue through the existing nested inspection.
+  Metadata-only differences still fail exact equality. Changed payloads,
+  additions and removals are diagnostic categories, never acceptance rules.
+- Hosted tests: cover payload/metadata differences, added/removed members,
+  invalid ZIPs on both sides, helper/output failure, name-display collisions,
+  oversized mixed lists, bounded fallback and inspect/finalize without receipt.
+- Wrong: relax equality because ZIP repacking can change metadata. Correct:
+  obtain the actual hosted member comparison and review a separate repair.
+  Truncation must reduce a singleton list to empty; a one-item floor can loop.
+
 ### iOS static SQLite exports
 
 The SQLite pod is static and Dart resolves its functions with

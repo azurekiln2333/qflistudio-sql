@@ -40,7 +40,14 @@ OHOS_ENTRY_MODULE = "entry"
 OHOS_ABI = "arm64-v8a"
 OHOS_REQUIRED_LIBRARIES = (
     "libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so",
-    "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so",
+    "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libqfli_git.so", "libflutter.so", "libapp.so",
+)
+IOS_SQLITE_REQUIRED_EXPORTS = (
+    "_qfli_sql_execute", "_qfli_sql_result_free", "_sqlite3_open_v2", "_sqlite3_close",
+    "_sqlite3_busy_timeout", "_sqlite3_set_authorizer", "_sqlite3_prepare_v2", "_sqlite3_step",
+    "_sqlite3_finalize", "_sqlite3_bind_parameter_count", "_sqlite3_bind_null", "_sqlite3_bind_text",
+    "_sqlite3_column_count", "_sqlite3_column_name", "_sqlite3_column_type", "_sqlite3_column_text",
+    "_sqlite3_column_bytes", "_sqlite3_changes", "_sqlite3_errmsg", "_sqlite3_libversion",
 )
 OHOS_PERMISSIONS = ("ohos.permission.INTERNET", "ohos.permission.READ_PASTEBOARD")
 MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "arm64": (2, 183), "x86_64": (2, 62), "x64": (2, 62)}
@@ -1445,6 +1452,32 @@ def verify_tree(source, destination):
         raise RuntimeError("Packaged bundle has extra or missing files")
 
 
+def inspect_ios_sqlite_exports(context, executable):
+    # The static pod links into Runner, and Dart uses DynamicLibrary.process().
+    # Release stripping removes nlist entries read by nm, not dyld's exports.
+    output = context.command(
+        ["xcrun", "dyld_info", "-arch", "arm64", "-exports", executable], "ios-sqlite-exports")
+    lines = [line.strip() for line in output.splitlines() if line.strip()] if isinstance(output, str) else []
+    if (len(lines) < 3 or lines[0] != f"{executable} [arm64]:"
+            or lines[1] != "-exports:" or lines[2].split() != ["offset", "symbol"]):
+        raise RuntimeError("Malformed iOS Runner arm64 dyld export list")
+    defined = []
+    for line in lines[3:]:
+        # dyld_info may print additional sections such as -rpaths after exports.
+        if re.fullmatch(r"-[a-z_]+:", line):
+            break
+        entry = re.fullmatch(r"0x([0-9a-fA-F]{1,16})[ \t]+(\S+)(?:[ \t]+(\[[^\r\n]+\]))?", line)
+        if entry:
+            # Require a regular definition, not a weak/absolute/TLS/resolver entry.
+            if entry.group(3) is None and int(entry.group(1), 16) != 0:
+                defined.append(entry.group(2))
+        elif not re.fullmatch(r"\[re-export\][ \t]+\S+[ \t]+\(.+\)", line):
+            raise RuntimeError("Malformed iOS Runner arm64 dyld export list")
+    for symbol in IOS_SQLITE_REQUIRED_EXPORTS:
+        if defined.count(symbol) != 1:
+            raise RuntimeError(f"iOS application has no linked SQLite bridge export: {symbol}")
+
+
 def inspect_apple(context):
     architecture = "x86_64" if context.arch == "x64" else "arm64"
     if context.platform == "ios":
@@ -1453,9 +1486,7 @@ def inspect_apple(context):
         info = plistlib.loads(required_file(app / "Info.plist").read_bytes())
         executable = required_file(app / info["CFBundleExecutable"])
         context.command(["lipo", executable, "-verify_arch", "arm64"], "ios-architecture")
-        symbols = context.command(["nm", "-g", executable], "ios-sqlite-symbols")
-        if not re.search(r"\b_qfli_sql_execute\b", symbols):
-            raise RuntimeError("iOS application has no linked SQLite bridge export")
+        inspect_ios_sqlite_exports(context, executable)
         if any(app.rglob("embedded.mobileprovision")):
             raise RuntimeError("Unsigned iOS package unexpectedly contains a provisioning profile")
         context.command(["xcrun", "vtool", "-show-build", executable], "ios-minimum-os")

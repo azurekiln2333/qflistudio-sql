@@ -1,8 +1,8 @@
 """Hosted-only regression tests for the application build helper.
 
-These tests deliberately skip on developer machines. They do not build, download,
-install, invoke Flutter, or call the GitHub API. The cloud workflow is the only
-place that executes them.
+These tests deliberately skip on developer machines. They never build the
+application or download dependencies. A macOS-hosted smoke test compiles and
+strips a throwaway Mach-O to check the Runner export parser.
 """
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
+import plistlib
+import re
 import stat
 import struct
 import tarfile
@@ -24,6 +27,7 @@ import app_build
 
 
 HOSTED = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+DARWIN_HOSTED = HOSTED and platform.system() == "Darwin"
 
 
 @unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")
@@ -528,6 +532,257 @@ class AppBuildContractTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")
+class IosPackageInspectionTests(unittest.TestCase):
+    def retained_pod_symbols(self):
+        podspec = (Path(__file__).resolve().parents[2] / "native/apple/podspec.rb").read_text(encoding="utf-8")
+        lists = re.findall(r"\bsymbols\s*=\s*%w\[([^\]]+)\]", podspec)
+        self.assertEqual(1, len(lists), "Apple podspec must declare one retained symbol list")
+        self.assertIn("'OTHER_LDFLAGS' => '$(inherited) ' + symbols.map { |symbol| \"-Wl,-u,_#{symbol}\" }.join(' ')",
+                      podspec)
+        symbols = lists[0].split()
+        self.assertEqual(len(symbols), len(set(symbols)))
+        self.assertTrue(all(re.fullmatch(r"(?:qfli_sql|sqlite3)_[a-z0-9_]+", symbol) for symbol in symbols))
+        return symbols
+
+    def test_apple_retained_roots_cover_every_required_dart_and_inspection_symbol(self):
+        retained = {"_" + symbol for symbol in self.retained_pod_symbols()}
+        self.assertEqual(set(app_build.IOS_SQLITE_REQUIRED_EXPORTS), retained)
+        dart = (Path(__file__).resolve().parents[2] / "lib/sqlite_ffi.dart").read_text(encoding="utf-8")
+        dart_symbols = set(re.findall(r"'((?:qfli_sql|sqlite3)_[a-z0-9_]+)'", dart))
+        self.assertIn("_optionalIntQuery(library, 'sqlite3_error_offset')", dart)
+        dart_symbols.remove("sqlite3_error_offset")
+        self.assertEqual({"_" + symbol for symbol in dart_symbols}, retained)
+
+    @contextmanager
+    def fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            root, core = parent / "qflistudio-sql", parent / "qflistudio-core"
+            for directory in (root, core):
+                (directory / "assets").mkdir(parents=True)
+                (directory / "pubspec.yaml").write_text(
+                    "name: fixture\nversion: 1.0.0+1\nflutter:\n  assets:\n    - assets/lesson.txt\n",
+                    encoding="utf-8")
+                (directory / "assets/lesson.txt").write_bytes(directory.name.encode("ascii"))
+            (root / "LICENSE").write_bytes(b"Fixture license\n")
+            source = root / "build/ios/archive/Runner.xcarchive"
+            app = source / "Products/Applications/Runner.app"
+            app.mkdir(parents=True)
+            (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Runner"}))
+            executable = app / "Runner"
+            executable.write_bytes(struct.pack("<8I", 0xfeedfacf, 0x0100000c, 0, 2, 0, 0, 0, 0))
+            for name, contents in (("assets/lesson.txt", b"qflistudio-sql"),
+                                   ("packages/qfli_studio_core/assets/lesson.txt", b"qflistudio-core")):
+                asset = app / "Frameworks/App.framework/flutter_assets" / name
+                asset.parent.mkdir(parents=True, exist_ok=True)
+                asset.write_bytes(contents)
+            protected = root / "ios/Runner.xcodeproj/project.pbxproj"
+            protected.parent.mkdir(parents=True)
+            protected.write_bytes(b"reviewed CocoaPods source\n")
+            output, work = parent / "artifacts", parent / "work"
+            (output / "reports").mkdir(parents=True)
+            work.mkdir()
+            lock = parent / "candidate.lock.json"
+            lock.write_bytes(b"{}\n")
+            context = SimpleNamespace(
+                platform="ios", arch="arm64", artifact="app-ios-arm64", output=output, work=work,
+                reports=output / "reports", lock_path=lock, packages_owned=False,
+                manifest={"built": True, "checksRun": [], "checksNotRun": [],
+                          "artifact": "app-ios-arm64", "platform": "ios", "sourceCommit": "a" * 40,
+                          "core": {"commit": "b" * 40}, "github": {"runId": "47052929755", "runAttempt": "1"},
+                          "protectedSources": {"ios/Runner.xcodeproj/project.pbxproj": app_build.digest(protected)}})
+            context.save = lambda: app_build.write_json(output / "manifest.json", context.manifest)
+            exports = (f"{executable} [arm64]:\n    -exports:\n        offset      symbol\n"
+                       "        0x00001234  _qfli_sql_execute\n"
+                       "        0x00002345  _qfli_sql_result_free\n")
+            sqlite_symbols = ("sqlite3_open_v2", "sqlite3_close", "sqlite3_busy_timeout", "sqlite3_set_authorizer",
+                              "sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize", "sqlite3_bind_parameter_count",
+                              "sqlite3_bind_null", "sqlite3_bind_text", "sqlite3_column_count", "sqlite3_column_name",
+                              "sqlite3_column_type", "sqlite3_column_text", "sqlite3_column_bytes", "sqlite3_changes",
+                              "sqlite3_errmsg", "sqlite3_libversion")
+            exports += "".join(f"        0x{0x3456 + index * 16:08X}  _{symbol}\n"
+                               for index, symbol in enumerate(sqlite_symbols))
+            responses = {"ios-sqlite-exports": exports}
+
+            def command(parts, name):
+                response = responses.get(name, "")
+                if isinstance(response, Exception):
+                    raise response
+                if name == "ios-archive-package":
+                    with zipfile.ZipFile(parts[-1], "w") as archive:
+                        for path in sorted(source.rglob("*")):
+                            if path.is_file():
+                                archive.write(path, path.relative_to(source.parent).as_posix())
+                elif name == "ios-archive-extract":
+                    with zipfile.ZipFile(parts[-2]) as archive:
+                        archive.extractall(parts[-1])
+                return response
+
+            context.command = mock.Mock(side_effect=command)
+            with mock.patch.object(app_build, "ROOT", root), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                yield SimpleNamespace(context=context, source=source, app=app, executable=executable,
+                                      protected=protected, exports=exports, responses=responses)
+
+    @unittest.skipUnless(DARWIN_HOSTED, "Mach-O smoke test requires a GitHub-hosted macOS runner")
+    def test_macos_dyld_exports_survive_stripping_the_mach_o_nlist(self):
+        with tempfile.TemporaryDirectory(prefix="qfli-ios-export-smoke-") as temporary:
+            root = Path(temporary)
+            source = root / "sqlite_exports.c"
+            main = root / "runner.c"
+            object_file = root / "sqlite_exports.o"
+            archive = root / "libqfli_sqlite_native.a"
+            executable = root / "Runner"
+            report = root / "reports"
+            report.mkdir()
+            # These functions are symbol-format stubs, not a SQLite runtime.
+            retained = self.retained_pod_symbols()
+            functions = "\n".join(
+                f'__attribute__((visibility("default"))) int {symbol}(void) {{ return {index}; }}'
+                for index, symbol in enumerate(retained, start=1))
+            source.write_text(functions + "\n", encoding="utf-8")
+            main.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            # Mirror the static pod's real linker roots, including dead stripping.
+            app_build.run(["xcrun", "clang", "-arch", "arm64", "-c", source, "-o", object_file],
+                          report / "compile.log", cwd=root, timeout=60)
+            app_build.run(["xcrun", "libtool", "-static", "-o", archive, object_file],
+                          report / "static-archive.log", cwd=root, timeout=60)
+            link_flags = [f"-Wl,-u,_{symbol}" for symbol in retained]
+            app_build.run(["xcrun", "clang", "-arch", "arm64", "-Wl,-dead_strip", *link_flags,
+                           main, archive, "-o", executable], report / "link.log", cwd=root, timeout=60)
+            context = SimpleNamespace(command=lambda command, name: app_build.run(
+                command, report / (name + ".log"), cwd=root, timeout=60))
+            app_build.run(["xcrun", "lipo", executable, "-verify_arch", "arm64"],
+                          report / "architecture.log", cwd=root, timeout=60)
+            before_strip = context.command(["xcrun", "nm", "-g", executable], "nm-before-strip")
+            for symbol in app_build.IOS_SQLITE_REQUIRED_EXPORTS:
+                self.assertRegex(before_strip, rf"(?m)^\S+\s+T\s+{re.escape(symbol)}$")
+
+            app_build.run(["xcrun", "strip", "-N", executable], report / "strip.log", cwd=root, timeout=60)
+            load_commands = context.command(["xcrun", "otool", "-l", executable], "load-commands")
+            symtabs = re.findall(r"(?ms)^\s*cmd LC_SYMTAB\s*$\n(.*?)(?=^\s*Load command \d+|\Z)",
+                                 load_commands)
+            self.assertLessEqual(len(symtabs), 1)
+            if symtabs:
+                self.assertRegex(symtabs[0], r"(?m)^\s*nsyms\s+0\s*$")
+                self.assertRegex(symtabs[0], r"(?m)^\s*strsize\s+0\s*$")
+            app_build.inspect_ios_sqlite_exports(context, executable)
+
+    def test_static_pod_in_stripped_runner_uses_arm64_dyld_exports_and_packages_roundtrip(self):
+        with self.fixture() as fixture:
+            context = fixture.context
+            app_build.inspect(context)
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                result = app_build.finalize(context, "success")
+            self.assertTrue(result["applicationPackage"])
+            self.assertEqual(2, result["assetCountVerified"])
+            self.assertIn("protected_xcode_projects_unchanged", result["checksRun"])
+            self.assertEqual([mock.call(["lipo", fixture.executable, "-verify_arch", "arm64"], "ios-architecture"),
+                              mock.call(["xcrun", "dyld_info", "-arch", "arm64", "-exports", fixture.executable],
+                                        "ios-sqlite-exports"),
+                              mock.call(["xcrun", "vtool", "-show-build", fixture.executable], "ios-minimum-os")],
+                             context.command.call_args_list[:3])
+            self.assertFalse(any(call.args[0][0] == "nm" for call in context.command.call_args_list))
+            self.assertFalse((fixture.app / "Frameworks/qfli_sqlite_native.framework").exists())
+            package = result["packages"][0]
+            self.assertTrue(package["path"].endswith("-unsigned.xcarchive.zip"))
+            self.assertEqual(app_build.digest(context.output / package["path"]), package["sha256"])
+            receipt = json.loads(stdout.getvalue().removeprefix("QFLI_PACKAGE_RECEIPT "))
+            self.assertEqual(result["packages"], receipt["packages"])
+
+    def test_ios_rejects_missing_malformed_undefined_or_indirect_bridge_exports(self):
+        invalid = ("", "not export data", "no exported symbol information", "U _qfli_sql_execute",
+                   "0000000100001234 T _qfli_sql_execute", "0x00001234 _qfli_sql_execute_suffix",
+                   "0x00001234 _qfli_sql_execute [weak-def]", "0x00001234 _qfli_sql_execute [absolute]",
+                   "0x00001234 _qfli_sql_execute [per-thread]", "0x00000000 _qfli_sql_execute",
+                   "[re-export] _qfli_sql_execute (from another.framework/another)",
+                   "0x00001234 _qfli_sql_execute\n        malformed export data")
+        for line in invalid:
+            with self.subTest(line=line), self.fixture() as fixture:
+                fixture.responses["ios-sqlite-exports"] = fixture.exports.replace(
+                    "0x00001234  _qfli_sql_execute", line)
+                # An unrelated embedded framework or debug symbol table is not a fallback.
+                other = fixture.app / "Frameworks/qfli_sqlite_native.framework/qfli_sqlite_native"
+                other.parent.mkdir(parents=True)
+                other.write_bytes(b"_qfli_sql_execute")
+                with self.assertRaisesRegex(RuntimeError, "Malformed iOS Runner|no linked SQLite bridge export"):
+                    app_build.inspect(fixture.context)
+                self.assertFalse((fixture.context.output / "packages").exists())
+                self.assertNotIn("inspectionComplete", fixture.context.manifest)
+                inspected = [call.args[0][-1] for call in fixture.context.command.call_args_list]
+                self.assertNotIn(other, inspected)
+
+    def test_ios_requires_each_dart_sqlite_symbol_and_handles_trailing_rpaths(self):
+        with self.fixture() as fixture:
+            fixture.responses["ios-sqlite-exports"] += "    -rpaths:\n        @executable_path/Frameworks\n"
+            self.assertEqual(fixture.source, app_build.inspect_apple(fixture.context))
+        with self.fixture() as fixture:
+            definitions = fixture.exports.splitlines()[3:]
+            self.assertEqual(20, len(definitions))
+            for definition in definitions:
+                with self.subTest(symbol=definition.split()[-1]):
+                    fixture.responses["ios-sqlite-exports"] = fixture.exports.replace(definition + "\n", "")
+                    with self.assertRaisesRegex(RuntimeError, "no linked SQLite bridge export"):
+                        app_build.inspect_apple(fixture.context)
+
+    def test_ios_rejects_wrong_image_architecture_header_and_missing_free_export(self):
+        for case in ("foreign-image", "other-architecture", "no-header", "duplicate", "missing-free",
+                     "empty", "not-text", "missing-export-header", "malformed-column-header"):
+            with self.subTest(case=case), self.fixture() as fixture:
+                output = fixture.exports
+                if case == "foreign-image":
+                    output = output.replace(f"{fixture.executable} [arm64]:", "other.framework/other [arm64]:")
+                elif case == "other-architecture":
+                    output = output.replace("[arm64]:", "[x86_64]:")
+                elif case == "no-header":
+                    output = output.split("\n", 1)[1]
+                elif case == "duplicate":
+                    output += "        0x00003456  _qfli_sql_execute\n"
+                elif case == "missing-free":
+                    output = output.replace("0x00002345  _qfli_sql_result_free", "0x00002345  _another_export")
+                elif case == "empty":
+                    output = ""
+                elif case == "not-text":
+                    output = None
+                elif case == "missing-export-header":
+                    output = output.replace("    -exports:\n", "")
+                else:
+                    output = output.replace("offset      symbol", "address      import")
+                fixture.responses["ios-sqlite-exports"] = output
+                with self.assertRaisesRegex(RuntimeError, "Malformed iOS Runner|no linked SQLite bridge export"):
+                    app_build.inspect_apple(fixture.context)
+
+    def test_ios_propagates_architecture_and_unreadable_export_failures(self):
+        for command in ("ios-architecture", "ios-sqlite-exports"):
+            with self.subTest(command=command), self.fixture() as fixture:
+                fixture.responses[command] = RuntimeError("command failed closed")
+                with self.assertRaisesRegex(RuntimeError, "command failed closed"):
+                    app_build.inspect(fixture.context)
+                names = [call.args[1] for call in fixture.context.command.call_args_list]
+                self.assertNotIn("ios-minimum-os", names)
+                if command == "ios-architecture":
+                    self.assertNotIn("ios-sqlite-exports", names)
+                self.assertFalse((fixture.context.output / "packages").exists())
+
+    def test_ios_preserves_inspection_source_and_unsigned_profile_guards(self):
+        for case in ("changed-source", "provisioned"):
+            with self.subTest(case=case), self.fixture() as fixture:
+                if case == "changed-source":
+                    fixture.protected.write_bytes(b"unreviewed CocoaPods source\n")
+                    error = "Inspection detected a changed Xcode project"
+                else:
+                    (fixture.app / "embedded.mobileprovision").write_bytes(b"not unsigned")
+                    error = "Unsigned iOS package unexpectedly contains a provisioning profile"
+                with mock.patch.object(app_build, "record_protected_source_diff") as diagnostic:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        app_build.inspect(fixture.context)
+                    if case == "changed-source":
+                        diagnostic.assert_called_once_with(
+                            fixture.context, "ios/Runner.xcodeproj/project.pbxproj", "inspect")
+                self.assertFalse((fixture.context.output / "packages").exists())
+
+
+@unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")
 class OhosPackageContractTests(unittest.TestCase):
     @staticmethod
     def archive_bytes(members):
@@ -569,7 +824,7 @@ class OhosPackageContractTests(unittest.TestCase):
                        "resources/rawfile/flutter_assets/assets/lesson.txt": b"qflistudio-sql",
                        "resources/rawfile/flutter_assets/packages/qfli_studio_core/assets/lesson.txt": b"qflistudio-core"}
             for library in ("libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so",
-                            "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so"):
+                            "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libqfli_git.so", "libflutter.so", "libapp.so"):
                 members[f"libs/arm64-v8a/{library}"] = self.arm64_elf()
             hap = root / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap"
             app = root / "build/ohos/app/ohos-default-unsigned.app"
@@ -614,7 +869,7 @@ class OhosPackageContractTests(unittest.TestCase):
             self.assertEqual("com.azurekiln.qfli.sql", result["ohosBundleName"])
             self.assertEqual(2, result["ohosHapInspection"]["assetCountVerified"])
             self.assertEqual(app_build.digest(fixture.hap), result["ohosAppInspection"]["nestedHapSha256"])
-            self.assertEqual(7, len(result["nativeLibraries"]))
+            self.assertEqual(8, len(result["nativeLibraries"]))
             self.assertEqual(paths, {item["path"] for item in result["ohosOutputs"]["packages"].values()})
             listed = app_build.verify_checksums(context.output)
             self.assertTrue(paths | {"manifest.json", "reports/app_inputs.used.lock.json", "licenses/LICENSE"} <= listed)

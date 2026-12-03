@@ -35,7 +35,8 @@ module QfliSqliteNative
                  sqlite3_busy_timeout sqlite3_prepare_v2 sqlite3_step sqlite3_finalize
                  sqlite3_bind_parameter_count sqlite3_bind_null sqlite3_bind_text
                  sqlite3_column_count sqlite3_column_name sqlite3_column_type
-                 sqlite3_column_text sqlite3_column_bytes sqlite3_changes sqlite3_errmsg]
+                 sqlite3_column_text sqlite3_column_bytes sqlite3_changes sqlite3_errmsg
+                 sqlite3_set_authorizer sqlite3_libversion]
     spec.user_target_xcconfig = {
       'OTHER_LDFLAGS' => '$(inherited) ' + symbols.map { |symbol| "-Wl,-u,_#{symbol}" }.join(' ')
     }

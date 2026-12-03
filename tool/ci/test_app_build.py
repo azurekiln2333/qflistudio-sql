@@ -251,9 +251,10 @@ class AppBuildContractTests(unittest.TestCase):
             with self.subTest(phase=phase):
                 # This context deliberately has no git_head/staging methods.
                 # Recording a diagnostic must not enter native input staging.
-                context = SimpleNamespace(command=mock.Mock())
+                context = SimpleNamespace(command=mock.Mock(return_value=""))
                 name = "macos/Runner.xcodeproj/project.pbxproj"
-                self.assertIsNone(app_build.record_protected_source_diff(context, name, phase))
+                with redirect_stdout(io.StringIO()):
+                    self.assertIsNone(app_build.record_protected_source_diff(context, name, phase))
                 context.command.assert_called_once_with(
                     ["git", "diff", "--no-ext-diff", "--", name],
                     f"protected-source-diff-{phase}-project")
@@ -267,6 +268,203 @@ class AppBuildContractTests(unittest.TestCase):
         self.assertIn("Could not record protected source diff", stderr.getvalue())
         self.assertIn("diagnostic unavailable", stderr.getvalue())
         context.command.assert_called_once()
+
+    @contextmanager
+    def apple_text_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with mock.patch.object(app_build, "ROOT", root):
+                yield root, stdout, stderr
+
+    def record_apple(self, stdout, stderr):
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            app_build.record_apple_integration_text()
+        return stdout.getvalue(), stderr.getvalue()
+
+    def test_protected_source_diagnostic_emits_full_redacted_diff_beyond_command_tail(self):
+        head = "+FIRST protected pbxproj marker"
+        tail = "+LAST protected pbxproj marker"
+        diff = "\n".join([head, *[f"+filler wiring line {index:05d}" for index in range(600)],
+                          "+Authorization: Bearer top-secret-value",
+                          "+password = hunter2-value",
+                          "+source https://example.invalid/spec?raw-query-value=1",
+                          "+token fixture-token-value", tail])
+        context = SimpleNamespace(platform="android", command=mock.Mock(return_value=diff))
+        stdout = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fixture-token-value"}), redirect_stdout(stdout):
+            self.assertIsNone(app_build.record_protected_source_diff(
+                context, "ios/Runner.xcodeproj/project.pbxproj", "build"))
+        output = stdout.getvalue()
+        body = output.split("\n", 1)[1]
+        self.assertTrue(output.startswith("--- Protected source diff: ios/Runner.xcodeproj/project.pbxproj (build) ---\n"))
+        self.assertGreater(len(body), 12000)
+        self.assertIn(head, body)
+        self.assertIn(tail, body)
+        self.assertTrue(body.endswith(tail + "\n"))
+        for secret in ("top-secret-value", "hunter2-value", "raw-query-value", "fixture-token-value"):
+            self.assertNotIn(secret, output)
+        self.assertIn("[sensitive line redacted]", body)
+        self.assertIn("https://example.invalid/spec?[redacted]", body)
+        context.command.assert_called_once_with(
+            ["git", "diff", "--no-ext-diff", "--", "ios/Runner.xcodeproj/project.pbxproj"],
+            "protected-source-diff-build-project")
+
+    def test_protected_source_diagnostic_rejects_redacted_output_over_byte_budget(self):
+        for case in ("ascii", "multibyte"):
+            with self.subTest(case=case):
+                diff = "a" * (app_build.PROTECTED_DIFF_MAX_BYTES + 1) if case == "ascii" else "\u00e9" * (app_build.PROTECTED_DIFF_MAX_BYTES + 1)
+                context = SimpleNamespace(platform="android", command=mock.Mock(return_value=diff))
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    self.assertIsNone(app_build.record_protected_source_diff(
+                        context, "macos/Runner.xcodeproj/project.pbxproj", "inspect"))
+                self.assertEqual("", stdout.getvalue())
+                self.assertIn("protected-source diff exceeds", stderr.getvalue())
+                self.assertIn("byte limit", stderr.getvalue())
+
+    def test_apple_integration_text_records_only_allowlisted_redacted_files(self):
+        with self.apple_text_fixture() as (root, stdout, stderr):
+            (root / "ios").mkdir()
+            (root / "macos").mkdir()
+            (root / "ios/Podfile").write_text(
+                "platform :ios\nAuthorization: Bearer pod-secret-value\n", encoding="utf-8")
+            (root / "ios/Runner").mkdir()
+            (root / "ios/Runner/Info.plist").write_text("unlisted integration text\n", encoding="utf-8")
+            (root / "macos/Podfile").write_text("platform :osx", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fixture-token-value"}):
+                output, errors = self.record_apple(stdout, stderr)
+        self.assertEqual("", errors)
+        self.assertTrue(output.startswith("--- Apple integration text: ios/Podfile ---\nplatform :ios\n"))
+        self.assertIn("--- Apple integration text: macos/Podfile ---\nplatform :osx\n", output)
+        self.assertTrue(output.endswith("platform :osx\n"))
+        self.assertIn("[sensitive line redacted]", output)
+        for secret in ("pod-secret-value", "fixture-token-value", "unlisted integration text"):
+            self.assertNotIn(secret, output)
+        self.assertNotIn("ios/Runner/Info.plist", output)
+
+    def test_apple_integration_text_rejects_oversize_linked_and_budget_excess(self):
+        for case in ("oversize", "directory", "symlink", "total-budget"):
+            with self.subTest(case=case), self.apple_text_fixture() as (root, stdout, stderr):
+                (root / "ios").mkdir()
+                target = root / "ios/Podfile"
+                heading = "--- Apple integration text: ios/Podfile ---\n"
+                text = "platform :ios"
+                # The emitted block appends the final newline. Budget exactly
+                # heading+text: a helper that omits that newline from its total
+                # would accept this block, so rejection proves the count.
+                budget = len(heading) + len(text) if case == "total-budget" else app_build.PROTECTED_DIFF_MAX_BYTES
+                if case == "oversize":
+                    target.write_bytes(b"x" * (app_build.APPLE_INTEGRATION_FILE_MAX_BYTES + 1))
+                    expected = f"exceeds {app_build.APPLE_INTEGRATION_FILE_MAX_BYTES}-byte limit"
+                elif case == "directory":
+                    target.mkdir()
+                    expected = "not a regular public text file"
+                elif case == "symlink":
+                    target.write_text(text, encoding="utf-8")
+                    expected = "path contains a symbolic link"
+                else:
+                    target.write_text(text, encoding="utf-8")
+                    expected = f"Apple integration text exceeds {budget}-byte total limit"
+                lstat = Path.lstat
+
+                def link_lstat(path, *args, **kwargs):
+                    if case == "symlink" and path == target:
+                        return SimpleNamespace(st_mode=stat.S_IFLNK | 0o777)
+                    return lstat(path, *args, **kwargs)
+
+                with mock.patch.object(app_build, "PROTECTED_DIFF_MAX_BYTES", budget), \
+                        mock.patch.object(Path, "lstat", autospec=True, side_effect=link_lstat):
+                    output, errors = self.record_apple(stdout, stderr)
+                self.assertEqual("", output)
+                self.assertIn("Could not record Apple integration text ios/Podfile", errors)
+                self.assertIn(expected, errors)
+
+    def test_apple_integration_text_accepts_exact_fit_rendered_block(self):
+        with self.apple_text_fixture() as (root, stdout, stderr):
+            (root / "ios").mkdir()
+            text = "platform :ios"
+            (root / "ios/Podfile").write_text(text, encoding="utf-8")
+            heading = "--- Apple integration text: ios/Podfile ---\n"
+            budget = len(heading) + len(text) + 1
+            with mock.patch.object(app_build, "PROTECTED_DIFF_MAX_BYTES", budget):
+                output, errors = self.record_apple(stdout, stderr)
+        self.assertEqual("", errors)
+        self.assertEqual(heading + text + "\n", output)
+        self.assertEqual(budget, len(output.encode("utf-8")))
+
+    @contextmanager
+    def protected_guard_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            root, core = parent / "qflistudio-sql", parent / "qflistudio-core"
+            editor, terminal = core / "vendor/re_editor", core / "vendor/xterm"
+            for directory in (root, core, editor, terminal):
+                directory.mkdir(parents=True, exist_ok=True)
+            (root / "pubspec.yaml").write_text(
+                "name: fixture\ndependencies:\n  qfli_studio_core:\n    path: ../qflistudio-core\n",
+                encoding="utf-8")
+            package_file = root / ".dart_tool/package_config.json"
+            package_file.parent.mkdir()
+            package_file.write_text(json.dumps({"configVersion": 2, "packages": [
+                {"name": name, "rootUri": Path(os.path.relpath(directory, package_file.parent)).as_posix()}
+                for name, directory in (("qfli_studio_core", core), ("re_editor", editor), ("xterm", terminal))]}),
+                encoding="utf-8")
+            protected = root / "ios/Runner.xcodeproj/project.pbxproj"
+            protected.parent.mkdir(parents=True)
+            protected.write_text("original CocoaPods wiring\n", encoding="utf-8")
+            name = str(protected.relative_to(root)).replace(os.sep, "/")
+            manifest = {"staged": True, "flutterReady": True,
+                        "protectedSources": {name: app_build.digest(protected)}}
+            protected.write_text("changed CocoaPods wiring\n", encoding="utf-8")
+            context = SimpleNamespace(platform="ios", arch="arm64", manifest=manifest, flutter=mock.Mock(),
+                                      command=mock.Mock(), save=mock.Mock())
+            with mock.patch.object(app_build, "ROOT", root):
+                yield context, manifest, name
+
+    def test_protected_source_diagnostic_bounds_fully_rendered_output(self):
+        name, phase = "ios/Runner.xcodeproj/project.pbxproj", "finalize"
+        heading = f"--- Protected source diff: {name} ({phase}) ---\n"
+        body = app_build.PROTECTED_DIFF_MAX_BYTES - len(heading.encode("utf-8")) - 1
+        context = SimpleNamespace(platform="android", command=mock.Mock(return_value="a" * body))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            app_build.record_protected_source_diff(context, name, phase)
+        output = stdout.getvalue()
+        self.assertEqual("", stderr.getvalue())
+        self.assertEqual(heading + "a" * body + "\n", output)
+        self.assertEqual(app_build.PROTECTED_DIFF_MAX_BYTES, len(output.encode("utf-8")))
+        for extra in (1, 2):
+            with self.subTest(extra=extra):
+                context.command.return_value = "a" * (body + extra)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    app_build.record_protected_source_diff(context, name, phase)
+                self.assertEqual("", stdout.getvalue())
+                self.assertIn(f"protected-source diff exceeds {app_build.PROTECTED_DIFF_MAX_BYTES}-byte limit",
+                              stderr.getvalue())
+
+    def test_build_guard_keeps_original_exception_when_diff_command_fails(self):
+        with self.protected_guard_fixture() as (context, _, name):
+            context.command.side_effect = RuntimeError("git diff unavailable")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr), self.assertRaises(RuntimeError) as raised:
+                app_build.build(context)
+        self.assertEqual(f"Build unexpectedly changed protected source: {name}", str(raised.exception))
+        self.assertIn("Could not record protected source diff", stderr.getvalue())
+        self.assertIn("git diff unavailable", stderr.getvalue())
+        self.assertEqual(2, context.flutter.call_count)
+        context.save.assert_not_called()
+
+    def test_build_guard_records_diff_before_raising_original_exception(self):
+        with self.protected_guard_fixture() as (context, _, name):
+            context.command.return_value = "+changed CocoaPods wiring"
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), self.assertRaises(RuntimeError):
+                app_build.build(context)
+        self.assertIn(f"--- Protected source diff: {name} (build) ---\n", stdout.getvalue())
+        self.assertTrue(stdout.getvalue().endswith("+changed CocoaPods wiring\n"))
+        context.save.assert_not_called()
 
     def test_verify_checksums_covers_every_file(self):
         with tempfile.TemporaryDirectory() as temporary:

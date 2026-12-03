@@ -265,6 +265,31 @@ checkout and Flutter bootstrap, and the Linux-only libsecret development package
 Missing either prerequisite must be repaired on hosted runners without changing
 dependency pins or disabling platform jobs.
 
+### Protected Apple integration diagnostics
+
+- Scope: when build/inspect/finalize detects a changed protected Xcode project,
+  preserve the original byte guard and report the source needed for review.
+- Signatures: `record_protected_source_diff(context, name, phase)` records only
+  `git diff --no-ext-diff -- <name>`; `record_apple_integration_text()` reads the
+  fixed Podfile/Podfile.lock/workspace/public xcconfig allowlist.
+- Contract: print the complete redacted diff, including its first lines beyond
+  the ordinary command log's 12,000-character tail. Bound the fully rendered
+  diff to 256 KiB. Bound each allowlisted file read to 64 KiB and their combined
+  rendered blocks to 256 KiB, counting headings and appended newlines.
+- Errors: skip absent files; reject symlink components, nonregular files,
+  invalid UTF-8 and excessive bytes. Report diagnostic errors without masking
+  the original build/source-guard failure. Never scan generated xcconfigs,
+  environment files, credentials or arbitrary directories.
+- Cases: a bounded public Podfile and full project diff are useful evidence;
+  an oversized or linked file is refused. Evidence does not authorize a changed
+  project, automatic restoration or advancing the protected baseline.
+- Hosted tests: assert the diff prefix and suffix beyond 12,000 characters,
+  token/URL/credential redaction, allowlist exclusion, byte-boundary behavior,
+  linked/nonregular inputs and preservation of the original build error.
+- Wrong: accept CocoaPods mutations by replacing the protected digest after
+  build. Correct: inspect the hosted integration diff, commit reviewed portable
+  source, and require the next hosted build to preserve that committed source.
+
 ### Wrong vs Correct
 Wrong: hardcode a URL or digest in the helper or the workflow.
 Correct: add it to app_inputs.lock.json and read it from there.

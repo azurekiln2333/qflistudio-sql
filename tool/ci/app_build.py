@@ -53,6 +53,20 @@ SIGNING = {
     "macos": "ad_hoc_application_not_notarized_unsigned_dmg",
 }
 PACKAGE_SUFFIXES = {"android": ".apk", "ohos": ".hap", "ios": ".xcarchive.zip", "windows": "-setup.exe", "linux": ".deb", "macos": ".dmg"}
+PROTECTED_DIFF_MAX_BYTES = 256 * 1024
+APPLE_INTEGRATION_FILE_MAX_BYTES = 64 * 1024
+APPLE_INTEGRATION_TEXT_FILES = (
+    "ios/Podfile",
+    "ios/Podfile.lock",
+    "ios/Runner.xcworkspace/contents.xcworkspacedata",
+    "ios/Flutter/Debug.xcconfig",
+    "ios/Flutter/Release.xcconfig",
+    "macos/Podfile",
+    "macos/Podfile.lock",
+    "macos/Runner.xcworkspace/contents.xcworkspacedata",
+    "macos/Flutter/Flutter-Debug.xcconfig",
+    "macos/Flutter/Flutter-Release.xcconfig",
+)
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -685,12 +699,58 @@ def one_root(path):
     return children[0]
 
 
+def record_apple_integration_text():
+    emitted = 0
+    for name in APPLE_INTEGRATION_TEXT_FILES:
+        path = ROOT / name
+        try:
+            current = ROOT
+            missing = False
+            for part in Path(name).parts:
+                current = current / part
+                try:
+                    mode = current.lstat().st_mode
+                except FileNotFoundError:
+                    missing = True
+                    break
+                if stat.S_ISLNK(mode):
+                    raise RuntimeError("path contains a symbolic link")
+            if missing:
+                continue
+            if not stat.S_ISREG(mode):
+                raise RuntimeError("not a regular public text file")
+            with path.open("rb") as stream:
+                contents = stream.read(APPLE_INTEGRATION_FILE_MAX_BYTES + 1)
+            if len(contents) > APPLE_INTEGRATION_FILE_MAX_BYTES:
+                raise RuntimeError(f"exceeds {APPLE_INTEGRATION_FILE_MAX_BYTES}-byte limit")
+            text = redact(contents.decode("utf-8"))
+            if not text.endswith("\n"):
+                text += "\n"
+            heading = f"--- Apple integration text: {name} ---\n"
+            size = len((heading + text).encode("utf-8"))
+            if emitted + size > PROTECTED_DIFF_MAX_BYTES:
+                raise RuntimeError(f"Apple integration text exceeds {PROTECTED_DIFF_MAX_BYTES}-byte total limit")
+            print(heading + text, end="", flush=True)
+            emitted += size
+        except Exception as error:
+            print(f"Could not record Apple integration text {name}: {redact(str(error))}", file=sys.stderr)
+
+
 def record_protected_source_diff(context, name, phase):
     report = f"protected-source-diff-{phase}-{Path(name).stem}"
     try:
-        context.command(["git", "diff", "--no-ext-diff", "--", name], report)
+        output = context.command(["git", "diff", "--no-ext-diff", "--", name], report)
+        safe_output = redact(output or "")
+        rendered = f"--- Protected source diff: {name} ({phase}) ---\n" + safe_output
+        if not rendered.endswith("\n"):
+            rendered += "\n"
+        if len(rendered.encode("utf-8")) > PROTECTED_DIFF_MAX_BYTES:
+            raise RuntimeError(f"protected-source diff exceeds {PROTECTED_DIFF_MAX_BYTES}-byte limit")
+        print(rendered, end="", flush=True)
     except Exception as error:
         print(f"Could not record protected source diff for {name}: {redact(str(error))}", file=sys.stderr)
+    if getattr(context, "platform", None) in ("ios", "macos"):
+        record_apple_integration_text()
 
 
 def stage(context):

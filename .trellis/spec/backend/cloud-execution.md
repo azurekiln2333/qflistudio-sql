@@ -81,6 +81,13 @@ replace producer conclusions or weaken run/attempt/source/time binding.
 
 For the current application run, authenticate repository, workflow path, event, checkout, run ID and run attempt. `headSha` is the GitHub API head; `sourceSha` is the actual built revision, including the authenticated PR merge revision. Do not substitute one for the other. Bind record/API/producer/runner attempt and require the exact successful hosted `Fresh native inputs / <target>` producer. Artifact creation must fall inside the producer interval. The inner native manifest binds the built source revision; it does not currently contain a runAttempt field.
 
+Rerunning only failed application jobs increments `GITHUB_RUN_ATTEMPT` but
+can leave a previous attempt's native producer and candidate lock in use.
+Start a fresh full application run at the same immutable source revision.
+This gives the native producers, handoff, resolver and package jobs one run
+and attempt. Rerunning all jobs under an existing run ID can leave duplicate
+unexpired artifact names, which the resolver rejects.
+
 For PR builds, require complete lowercase 40-hex event base/head SHAs. The event
 head must equal the authenticated workflow API head. Require a positive integer
 event `number` (not a boolean), the same `pull_request.number`, and exact
@@ -195,3 +202,7 @@ Correct: query each configured endpoint and compare actual object IDs.
 
 Wrong: report all discovered Linux ELF files as dependency-inspected when only three `ldd` targets ran.
 Correct: record the three actual paths and count; keep full closure inspection explicitly unrun.
+
+Wrong: relabel an earlier native candidate with the new attempt number.
+Correct: resolve a new candidate from the fresh run's successful producers
+and verify each artifact's creation time against its producer's interval.

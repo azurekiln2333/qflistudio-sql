@@ -153,3 +153,17 @@ default stripping to lose a required export, and requires `-x` to preserve
 all mandatory exports. Both existing macOS helper entrypoints discover the
 new test. The application still must pass the exact Runner arm64 export gate
 and package inspection on the new immutable head.
+
+## Historical failed-only application rerun
+
+Application run `47234765975` reran the failed Android x86_64 package job.
+On attempt 2, job `144812149663` stopped in native input staging before the
+application build. The log names the two failed checks,
+`environment_attempt_matches` and `run_api_attempt_matches`. The candidate
+attempt disagreed with both the runner and the run API. The diagnostic did
+not print the candidate's attempt number.
+
+Use a fresh full application run at the same immutable source revision. The
+new run resolves its own native artifacts and keeps the producers, handoff,
+resolver and package consumers in one attempt. Retained artifacts with
+duplicate unexpired names can block resolution when all jobs reuse a run ID.

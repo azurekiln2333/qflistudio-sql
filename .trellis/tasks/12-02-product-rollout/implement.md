@@ -6,7 +6,9 @@
    Read global/project/workflow in order; verify model and Pi footers.
 2. Persist collaboration rules as a standalone documentation commit on main.
 3. After planning review, run task.py start and create the implementation branch.
-   Publish verified .version/template-hashes metadata and required ignore rules.
+   Publish the verified .version metadata and required ignore rules. Keep the
+   generated template-hashes index ignored because it records local .claude/
+   and .pi/ runtime state that is absent from clean clones.
 4. Align Android native/app/resolver target contracts to the supported 64-bit
    ABIs. Add native workflow pull_request and preserve current-run provenance.
 5. Add OHOS assembleApp, output discovery, identity/archive inspection and

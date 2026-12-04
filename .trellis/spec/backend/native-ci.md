@@ -351,6 +351,47 @@ Only a real pinned-toolchain HAP/APP job proves Hvigor applied the filter.
   obtain the actual hosted member comparison and review a separate repair.
   Truncation must reduce a singleton list to empty; a one-item floor can loop.
 
+### OHOS final APP packing with preserved HAP bytes
+
+1. Scope / trigger: Hvigor assembleApp rewrites the embedded HAP's pack.info
+   and ZIP metadata. Keep assembleApp as the metadata producer, then use the
+   official packer from the verified OHOS toolchain to preserve the original
+   standalone HAP. Actual package acceptance still requires the hosted job.
+2. Signature: `finish_ohos_app(context, env, app_path, *, root,
+   inspect_zip_entries)` runs `java -jar app_packing_tool.jar --mode app
+   --hap-path <staged-original> --pack-info-path <generated-root-info>
+   --out-path <fresh-output> --main-module-limit 2 --normal-module-limit 2
+   --replace-pack-info false --deduplicate-so false --force false`. Preserve
+   generated pack.res and pac.json through their official optional switches.
+3. Contract: require hosted OHOS arm64, the locked toolchain receipt, matching
+   SDK environment, JAVA_HOME/PATH agreement and unsigned profile. Work under
+   a fresh private context.work directory. Parse bounded JSON with duplicate
+   keys and nonfinite values rejected. Require complete type-sensitive equality
+   of original-HAP and generated-root pack.info, including unknown fields and
+   array order. Bind bundle, effective version and single-entry module/package
+   topology to source. Locked Flutter takes version 1 / 1.0.0 from pubspec
+   through its in-memory Hvigor app configuration; AppScope code 1000000 is
+   not the effective build code. Do not invent compiled API encoding rules.
+4. Errors: missing/linked inputs, foreign tools, metadata disagreement, changed
+   frozen inputs, unexpected output inventory and changed nested bytes fail
+   before recording final-pack success. Freeze original HAP, source, metadata,
+   tools and initial APP before the final command; verify all afterward.
+   Replace the APP only after the fresh output matches every frozen member.
+5. Cases: formatting-only pack.info differences pass parsed comparison while
+   the original HAP bytes remain authoritative. Any semantic metadata change,
+   coherent wrong version, foreign topology or HAP mutation fails. Matching
+   payload contents with different HAP ZIP bytes still fails inspection.
+6. Hosted tests: test_ohos_final_pack.py exercises real ZIP/ELF/assets and final
+   inspect/checksum/receipt flow with only the external command substituted.
+   Assert exact command/env/order, original and staged input mutation refusal,
+   invalid outputs, complete metadata equality and no receipt on failure.
+   test_app_build.py retains the pinned assembleApp invocation and success
+   metadata ordering. Run these only through GitHub Actions discovery.
+7. Wrong: replace the standalone HAP with bytes extracted from the APP or
+   rebaseline its hash after packing. Correct: preserve the original HAP,
+   validate all generated metadata, pack with replacement disabled and retain
+   existing source, native, asset, exact-byte, copy-hash and final receipt gates.
+
 ### iOS static SQLite exports
 
 The SQLite pod is static and Dart resolves its functions with

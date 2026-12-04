@@ -31,6 +31,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import ohos_app_pack
+
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("android", "ios", "ohos", "linux", "windows", "macos")
 ANDROID_TARGETS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
@@ -894,9 +896,15 @@ def build(context):
         app_path = build_ohos_app(context, env)
         hap_path = ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap"
         required_file(hap_path)
+        frozen_hap = context.manifest["ohosAppBuild"]["finalPack"]["hap"]
+        frozen_app = context.manifest["ohosAppBuild"]["finalPack"]["output"]
+        if digest(hap_path) != frozen_hap["sha256"] or hap_path.stat().st_size != frozen_hap["size"]:
+            raise RuntimeError("Unsigned OHOS HAP changed after the frozen final-pack input")
+        if digest(app_path) != frozen_app["sha256"] or app_path.stat().st_size != frozen_app["size"]:
+            raise RuntimeError("Unsigned OHOS APP changed after final packing")
         context.manifest["ohosOutputs"] = {
-            "hap": {"path": str(hap_path), "sha256": digest(hap_path)},
-            "app": {"path": str(app_path), "sha256": digest(app_path)},
+            "hap": frozen_hap,
+            "app": frozen_app,
             "unsigned": True,
         }
     for name, expected in context.manifest.get("protectedSources", {}).items():
@@ -1422,9 +1430,12 @@ def build_ohos_app(context, env):
         raise RuntimeError("Hvigor APP output must be a regular file, not a symlink")
     if not zipfile.is_zipfile(app):
         raise RuntimeError("Hvigor assembleApp output is not a ZIP .app archive")
+    final_pack = ohos_app_pack.finish_ohos_app(
+        context, env, app, root=ROOT, inspect_zip_entries=inspect_zip_entries)
     context.manifest["ohosAppBuild"] = {
         "task": "assembleApp", "invocation": "flutter build app --release --target lib/main.dart --no-pub --no-codesign --target-platform ohos-arm64",
         "tool": str(hvigor), "toolchainRoot": str(toolchain_root), "output": str(app), "unsigned": True,
+        "finalPack": final_pack,
     }
     context.save()
     return app

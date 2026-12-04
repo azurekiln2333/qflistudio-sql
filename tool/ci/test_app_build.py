@@ -1088,7 +1088,10 @@ class OhosPackageContractTests(unittest.TestCase):
                                       flutter=mock.Mock(), save=mock.Mock())
             with mock.patch.object(app_build, "ROOT", root), \
                     mock.patch.dict(os.environ, {"HOS_SDK_HOME": str(toolchain / "sdk")}), \
-                    mock.patch.object(app_build.shutil, "which", return_value=str(hvigor)):
+                    mock.patch.object(app_build.shutil, "which", return_value=str(hvigor)), \
+                    mock.patch.object(app_build.ohos_app_pack, "finish_ohos_app",
+                                      return_value={"fixture": "final-pack-receipt"}) as final_pack:
+                context.final_pack = final_pack
                 yield context, expected, hvigor
 
     def test_app_build_uses_pinned_wrapper_and_records_current_unsigned_output(self):
@@ -1101,6 +1104,11 @@ class OhosPackageContractTests(unittest.TestCase):
             self.assertEqual("assembleApp", context.manifest["ohosAppBuild"]["task"])
             self.assertEqual(str(hvigor), context.manifest["ohosAppBuild"]["tool"])
             self.assertTrue(context.manifest["ohosAppBuild"]["unsigned"])
+            context.final_pack.assert_called_once_with(
+                context, environment, expected, root=app_build.ROOT,
+                inspect_zip_entries=app_build.inspect_zip_entries)
+            self.assertEqual({"fixture": "final-pack-receipt"},
+                             context.manifest["ohosAppBuild"]["finalPack"])
 
     def test_app_build_rejects_missing_ambiguous_empty_or_malformed_output(self):
         for case in ("missing", "ambiguous", "wrong-path", "empty", "malformed", "symlink"):
@@ -1122,6 +1130,7 @@ class OhosPackageContractTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     app_build.build_ohos_app(context, {})
                 self.assertNotIn("ohosAppBuild", context.manifest)
+                context.final_pack.assert_not_called()
 
     def test_app_build_refuses_stale_output_or_foreign_toolchain_before_invocation(self):
         for case in ("stale", "signed-profile", "receipt", "sdk", "path"):
@@ -1139,6 +1148,7 @@ class OhosPackageContractTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     app_build.build_ohos_app(context, {})
                 context.flutter.assert_not_called()
+                context.final_pack.assert_not_called()
 
     def test_app_build_rejects_project_local_wrapper_before_flutter_invocation(self):
         with self.build_fixture() as (context, _, _):
@@ -1148,7 +1158,19 @@ class OhosPackageContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "(?i)(project.local|local.*hvigor|hvigor.*local)"):
                 app_build.build_ohos_app(context, {})
             context.flutter.assert_not_called()
+            context.final_pack.assert_not_called()
             self.assertNotIn("ohosAppBuild", context.manifest)
+
+    def test_app_build_does_not_record_success_when_final_packing_fails(self):
+        with self.build_fixture() as (context, expected, _):
+            context.flutter.side_effect = lambda *args, **kwargs: expected.write_bytes(
+                self.archive_bytes({"pack.info": "{}"}))
+            context.final_pack.side_effect = RuntimeError("final packing rejected")
+            with self.assertRaisesRegex(RuntimeError, "final packing rejected"):
+                app_build.build_ohos_app(context, {})
+            context.final_pack.assert_called_once()
+            self.assertNotIn("ohosAppBuild", context.manifest)
+            context.save.assert_not_called()
 
 
 @unittest.skipUnless(HOSTED, "CI helper tests run on GitHub-hosted runners only")

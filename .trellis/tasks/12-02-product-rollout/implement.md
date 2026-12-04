@@ -222,6 +222,12 @@ Hosted diagnostics checkpoint d0ad1c0da2c292b8d4d52956aa654845b7bc5158:
 
 ## Deferred approved work
 
+The OHOS final-pack repair is source-reviewed with its hosted regression
+fixtures. See research/ohos-final-pack.md and the native-ci spec for the exact
+preservation command, metadata authority and immutable old-head evidence.
+The original HAP remains authoritative. New hosted cloud contracts and actual
+HAP/APP receipts must pass before this repair is accepted or PR #1 is merged.
+
 The next checkpoint is `fc7d3b72ecb0b76542be6c729e55a4a844036e93`, with
 cloud `47052739572` and native `47052739587` successful. App `47052739569`
 produced verified Linux, Windows and both Android packages. OHOS and Apple

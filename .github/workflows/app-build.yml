@@ -148,6 +148,12 @@ jobs:
         with:
           path: qfli_sql
           persist-credentials: false
+      - name: Enable Windows Git long paths
+        if: matrix.platform == 'windows'
+        run: |
+          set -euo pipefail
+          git config --global core.longpaths true
+          test "$(git config --global --get core.longpaths)" = true
       - name: Check out the pinned shared core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,12 +197,14 @@ jobs:
           mkdir -p "$reports"
           python -m unittest discover -s tool/ci -p test_app_build.py -v 2>&1 \
             | tee "$reports/ci-helper-tests.log"
+          python -m unittest discover -s tool/ci -p test_ios_link_policy.py -v 2>&1 \
+            | tee "$reports/ios-link-policy-tests.log"
       - name: Install Linux application build tools
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev \
-            libaio1t64 libnuma1
+            libaio1t64 libnuma1 libsecret-1-dev
       - name: Provision Java for Android and OHOS
         if: matrix.platform == 'android' || matrix.platform == 'ohos'
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -282,7 +290,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}-logs
+          name: logs-${{ matrix.artifact }}
           path: |
             qfli_sql/build/app-artifacts/${{ matrix.artifact }}/reports/
             qfli_sql/build/app-artifacts/${{ matrix.artifact }}/manifest.json

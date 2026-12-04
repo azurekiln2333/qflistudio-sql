@@ -165,6 +165,47 @@ def validate_closure(contents: Path, architecture: str, deployment: str) -> list
     return files
 
 
+def relocation_dependency_path(dependency: str, loader: Path, contents: Path,
+                               rpaths: list[str], sdk: Path,
+                               oracle_copies: dict[Path, tuple[Path, str]]) -> Path:
+    """Resolve moved inputs without weakening the final bundle-only validator."""
+    try:
+        return dependency_path(dependency, loader, contents, rpaths)
+    except ValueError:
+        if not dependency.startswith("@loader_path/"):
+            raise
+        sources = [source for source, (target, _) in oracle_copies.items()
+                   if target == loader]
+        if not sources:
+            raise
+        if len(sources) != 1:
+            raise ValueError(f"Ambiguous Oracle SDK loader mapping: {loader}")
+        source = sources[0]
+        contexts = [source]
+        # Oracle 8.4.6 ships lib/plugin[/debug] copies of lib/*.dylib whose
+        # load commands retain the lib/ layout (job 143468536354: libfido2).
+        # Only a recorded, byte-identical same-name SDK lib input can supply
+        # that context; a basename alone never authorizes a replacement.
+        canonical = sdk / "lib" / source.name
+        if (source.is_relative_to(sdk / "lib/plugin") and canonical in oracle_copies
+                and oracle_copies[canonical][1] == oracle_copies[source][1]):
+            contexts.append(canonical)
+        targets = set()
+        for context in contexts:
+            candidate = Path(os.path.abspath(context.parent / dependency[len("@loader_path/"):]))
+            if (candidate not in oracle_copies
+                    or not candidate.resolve().is_relative_to(sdk.resolve())):
+                continue
+            target = oracle_copies[candidate][0].resolve()
+            if target.is_relative_to(contents.resolve()) and target.is_file():
+                targets.add(target)
+        if len(targets) > 1:
+            raise ValueError(f"Ambiguous Oracle SDK dependency {dependency} in {loader}")
+        if not targets:
+            raise
+        return targets.pop()
+
+
 def copy_native(source: Path, destination: Path, architecture: str, deployment: str) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
@@ -201,11 +242,17 @@ def build_helper(root: Path, sdk: Path, temporary: Path, architecture: str,
     for directory in ("MacOS", "Frameworks", "PlugIns", "Resources"):
         (contents / directory).mkdir(parents=True)
     inputs = {"include/mysql_version.h": digest(header)}
+    oracle_copies: dict[Path, tuple[Path, str]] = {}
 
     def copy(source: Path, target: Path) -> None:
+        from_sdk = source.is_relative_to(sdk)
+        if from_sdk and not source.resolve().is_relative_to(sdk.resolve()):
+            raise ValueError(f"External Oracle SDK native input: {source}")
         copy_native(source, target, architecture, deployment)
-        label = str(source.relative_to(sdk)) if source.is_relative_to(sdk) else f"built/{source.name}"
+        label = str(source.relative_to(sdk)) if from_sdk else f"built/{source.name}"
         inputs[label] = digest(source)
+        if from_sdk:
+            oracle_copies[source] = (target, inputs[label])
 
     copy(sdk / "bin/mysqld", contents / "MacOS/mysqld")
     copy(build / "qfli_mysql_launcher", contents / "MacOS/qfli_mysql_launcher")
@@ -256,7 +303,8 @@ def build_helper(root: Path, sdk: Path, temporary: Path, architecture: str,
         for dependency in info["dependencies"]:
             if is_system(dependency):
                 continue
-            target = dependency_path(dependency, path, contents, info["rpaths"])
+            target = relocation_dependency_path(dependency, path, contents, info["rpaths"],
+                                                sdk, oracle_copies)
             replacement = "@loader_path/" + os.path.relpath(target, path.parent)
             run("install_name_tool", "-change", dependency, replacement, str(path))
         if info["kind"] == 6:

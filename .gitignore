@@ -104,6 +104,7 @@ app.*.map.json
 # Durable Trellis allowlist. Unknown roots and file types stay local.
 /.trellis/*
 !/.trellis/.gitignore
+!/.trellis/.version
 !/.trellis/config.yaml
 !/.trellis/workflow.md
 !/.trellis/agents/
@@ -139,6 +140,7 @@ app.*.map.json
 /.dsh/**/.*
 /.trellis/**/.*
 !/.trellis/.gitignore
+!/.trellis/.version
 /.trellis/**/__pycache__/
 /.trellis/**/node_modules/
 /.trellis/**/cache/

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -30,9 +31,27 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import ohos_app_pack
+
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("android", "ios", "ohos", "linux", "windows", "macos")
-ANDROID_TARGETS = {"armeabi-v7a": "android-arm", "arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+ANDROID_TARGETS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+ANDROID_APPLICATION_ID = "com.azurekiln.qfli.sqlab"
+OHOS_BUNDLE_NAME = "com.azurekiln.qfli.sql"
+OHOS_ENTRY_MODULE = "entry"
+OHOS_ABI = "arm64-v8a"
+OHOS_REQUIRED_LIBRARIES = (
+    "libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so",
+    "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libqfli_git.so", "libflutter.so", "libapp.so",
+)
+IOS_SQLITE_REQUIRED_EXPORTS = (
+    "_qfli_sql_execute", "_qfli_sql_result_free", "_sqlite3_open_v2", "_sqlite3_close",
+    "_sqlite3_busy_timeout", "_sqlite3_set_authorizer", "_sqlite3_prepare_v2", "_sqlite3_step",
+    "_sqlite3_finalize", "_sqlite3_bind_parameter_count", "_sqlite3_bind_null", "_sqlite3_bind_text",
+    "_sqlite3_column_count", "_sqlite3_column_name", "_sqlite3_column_type", "_sqlite3_column_text",
+    "_sqlite3_column_bytes", "_sqlite3_changes", "_sqlite3_errmsg", "_sqlite3_libversion",
+)
+OHOS_PERMISSIONS = ("ohos.permission.INTERNET", "ohos.permission.READ_PASTEBOARD")
 MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "arm64": (2, 183), "x86_64": (2, 62), "x64": (2, 62)}
 SIGNING = {
     "android": "debug_key_for_testing_not_store_release",
@@ -43,6 +62,20 @@ SIGNING = {
     "macos": "ad_hoc_application_not_notarized_unsigned_dmg",
 }
 PACKAGE_SUFFIXES = {"android": ".apk", "ohos": ".hap", "ios": ".xcarchive.zip", "windows": "-setup.exe", "linux": ".deb", "macos": ".dmg"}
+PROTECTED_DIFF_MAX_BYTES = 256 * 1024
+APPLE_INTEGRATION_FILE_MAX_BYTES = 64 * 1024
+APPLE_INTEGRATION_TEXT_FILES = (
+    "ios/Podfile",
+    "ios/Podfile.lock",
+    "ios/Runner.xcworkspace/contents.xcworkspacedata",
+    "ios/Flutter/Debug.xcconfig",
+    "ios/Flutter/Release.xcconfig",
+    "macos/Podfile",
+    "macos/Podfile.lock",
+    "macos/Runner.xcworkspace/contents.xcworkspacedata",
+    "macos/Flutter/Flutter-Debug.xcconfig",
+    "macos/Flutter/Flutter-Release.xcconfig",
+)
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -310,15 +343,60 @@ def extract_archive(archive, destination):
             package.extractall(destination)
     else:
         with tarfile.open(archive, "r:*") as package:
-            seen = set()
+            seen = {}
             for member in package:
                 # Oracle archives can include a harmless './' root entry.
                 if member.name.rstrip("/") in (".", "") and member.isdir():
                     continue
                 relative_path(member.name)
                 if member.name in seen:
-                    raise ValueError("Duplicate tar member")
-                seen.add(member.name)
+                    previous = seen[member.name]
+                    repeated_empty_directory = (
+                        previous.type == tarfile.DIRTYPE
+                        and previous.size == 0
+                        and previous.linkname == ""
+                        and member.type == tarfile.DIRTYPE
+                        and member.size == 0
+                        and member.linkname == ""
+                    )
+                    if repeated_empty_directory:
+                        member_path = relative_path(member.name)
+                        destination_root = destination.resolve(strict=True)
+                        try:
+                            destination_mode = destination.lstat().st_mode
+                        except OSError:
+                            destination_mode = 0
+                        real_directory = stat.S_ISDIR(destination_mode) and not stat.S_ISLNK(destination_mode)
+                        target = destination
+                        for part in member_path.parts:
+                            target = target / part
+                            try:
+                                mode = target.lstat().st_mode
+                            except OSError:
+                                real_directory = False
+                                break
+                            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                                real_directory = False
+                                break
+                        if real_directory:
+                            try:
+                                resolved_target = target.resolve(strict=True)
+                            except OSError:
+                                real_directory = False
+                            else:
+                                expected_target = destination_root.joinpath(*member_path.parts)
+                                real_directory = (
+                                    resolved_target == expected_target
+                                    and resolved_target.is_relative_to(destination_root)
+                                )
+                        if real_directory:
+                            # Keep the first directory extraction and its metadata.
+                            continue
+                    raise ValueError(
+                        f"Duplicate tar member in {Path(archive).name}: {member.name!r}; "
+                        f"previous(type={previous.type!r}, linkname={previous.linkname!r}, size={previous.size}); "
+                        f"current(type={member.type!r}, linkname={member.linkname!r}, size={member.size})")
+                seen[member.name] = member
                 package.extract(member, destination, filter="data")
     return destination
 
@@ -457,33 +535,69 @@ def validate_current_native_source(entry, container, run_metadata, job, metadata
     source = os.environ.get("GITHUB_SHA", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    checks = (bool(repository), container["repository"].lower() == repository.lower(),
-              str(run_metadata.get("id")) == os.environ.get("GITHUB_RUN_ID"),
-              HEX40.fullmatch(source) is not None, entry.get("sourceSha") == source,
-              type(entry.get("runAttempt")) is int and entry["runAttempt"] > 0,
-              str(entry.get("runAttempt")) == attempt,
-              run_metadata.get("run_attempt") == entry.get("runAttempt"),
-              job.get("run_attempt") == entry.get("runAttempt"),
-              run_metadata.get("event") == event_name,
-              run_metadata.get("status") in ("in_progress", "completed"))
-    if not all(checks):
-        raise RuntimeError("Reusable native input is not from this authenticated application run/source/attempt")
+    checks = {
+        "repository_present": bool(repository),
+        "repository_matches": container["repository"].lower() == repository.lower(),
+        "run_id_matches": str(run_metadata.get("id")) == os.environ.get("GITHUB_RUN_ID"),
+        "source_sha_valid": HEX40.fullmatch(source) is not None,
+        "source_sha_matches": entry.get("sourceSha") == source,
+        "run_attempt_positive_integer": type(entry.get("runAttempt")) is int and entry["runAttempt"] > 0,
+        "environment_attempt_matches": str(entry.get("runAttempt")) == attempt,
+        "run_api_attempt_matches": run_metadata.get("run_attempt") == entry.get("runAttempt"),
+        "producer_attempt_matches": job.get("run_attempt") == entry.get("runAttempt"),
+        "event_matches": run_metadata.get("event") == event_name,
+        # GitHub may report the current parent as queued while the authenticated
+        # reusable producer job is already complete. Producer identity/conclusion
+        # and every run/attempt binding are checked independently below.
+        "run_status_current": run_metadata.get("status") in ("queued", "in_progress", "completed"),
+    }
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    if failed_checks:
+        raise RuntimeError("Reusable native input failed authenticated checks: " + ", ".join(failed_checks))
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError) as error:
         raise RuntimeError("Reusable native input requires the authenticated event payload") from error
-    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+    event_repository = event.get("repository") if isinstance(event, dict) else None
+    event_repository_name = event_repository.get("full_name") if isinstance(event_repository, dict) else None
+    if not isinstance(event_repository_name, str):
+        raise RuntimeError("Reusable native input requires an authenticated event repository")
+    if event_repository_name.lower() != repository.lower():
         raise RuntimeError("Reusable native event repository differs from this application")
     if event_name == "pull_request":
-        pull_request = event.get("pull_request", {})
-        if (pull_request.get("head", {}).get("sha") != entry["headSha"]
-                or pull_request.get("merge_commit_sha") != source):
-            raise RuntimeError("Reusable PR native API head or merge build source differs from the event")
+        pull_request = event.get("pull_request")
+        if not isinstance(pull_request, dict):
+            raise RuntimeError("Reusable native input requires a valid pull request event")
+        head = pull_request.get("head")
+        base = pull_request.get("base")
+        head_sha = head.get("sha") if isinstance(head, dict) else None
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        number = event.get("number")
+        if (not isinstance(head_sha, str) or not HEX40.fullmatch(head_sha)
+                or not isinstance(base_sha, str) or not HEX40.fullmatch(base_sha)
+                or head_sha != run_metadata.get("head_sha") or head_sha != entry["headSha"]
+                or type(number) is not int or number <= 0
+                or type(pull_request.get("number")) is not int or pull_request["number"] != number
+                or os.environ.get("GITHUB_REF") != f"refs/pull/{number}/merge"):
+            raise RuntimeError("Reusable PR native event base/head or merge ref identity differs from the API")
+        commit = api(f"repos/{repository}/git/commits/{source}")
+        parents = commit.get("parents") if isinstance(commit, dict) else None
+        if (not isinstance(commit, dict) or commit.get("sha") != source
+                or not isinstance(parents, list)
+                or [parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
+                != [base_sha, head_sha]):
+            raise RuntimeError("Reusable PR built commit does not bind the event base and API head")
     elif event_name in ("push", "workflow_dispatch"):
         if entry["headSha"] != source or event_name == "push" and event.get("after") != source:
             raise RuntimeError("Reusable native API head differs from this push/dispatch build source")
     else:
         raise RuntimeError("Unsupported reusable native application event")
+    try:
+        checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Reusable native input requires the authenticated application checkout") from error
+    if checkout != source:
+        raise RuntimeError("Reusable native application checkout differs from GITHUB_SHA")
     # Artifacts survive reruns. Bind the selected bytes to this producer attempt,
     # not merely to the run ID shared by every attempt.
     try:
@@ -592,6 +706,60 @@ def one_root(path):
     if len(children) != 1 or not children[0].is_dir():
         raise RuntimeError("Expected one top-level Oracle archive directory")
     return children[0]
+
+
+def record_apple_integration_text():
+    emitted = 0
+    for name in APPLE_INTEGRATION_TEXT_FILES:
+        path = ROOT / name
+        try:
+            current = ROOT
+            missing = False
+            for part in Path(name).parts:
+                current = current / part
+                try:
+                    mode = current.lstat().st_mode
+                except FileNotFoundError:
+                    missing = True
+                    break
+                if stat.S_ISLNK(mode):
+                    raise RuntimeError("path contains a symbolic link")
+            if missing:
+                continue
+            if not stat.S_ISREG(mode):
+                raise RuntimeError("not a regular public text file")
+            with path.open("rb") as stream:
+                contents = stream.read(APPLE_INTEGRATION_FILE_MAX_BYTES + 1)
+            if len(contents) > APPLE_INTEGRATION_FILE_MAX_BYTES:
+                raise RuntimeError(f"exceeds {APPLE_INTEGRATION_FILE_MAX_BYTES}-byte limit")
+            text = redact(contents.decode("utf-8"))
+            if not text.endswith("\n"):
+                text += "\n"
+            heading = f"--- Apple integration text: {name} ---\n"
+            size = len((heading + text).encode("utf-8"))
+            if emitted + size > PROTECTED_DIFF_MAX_BYTES:
+                raise RuntimeError(f"Apple integration text exceeds {PROTECTED_DIFF_MAX_BYTES}-byte total limit")
+            print(heading + text, end="", flush=True)
+            emitted += size
+        except Exception as error:
+            print(f"Could not record Apple integration text {name}: {redact(str(error))}", file=sys.stderr)
+
+
+def record_protected_source_diff(context, name, phase):
+    report = f"protected-source-diff-{phase}-{Path(name).stem}"
+    try:
+        output = context.command(["git", "diff", "--no-ext-diff", "--", name], report)
+        safe_output = redact(output or "")
+        rendered = f"--- Protected source diff: {name} ({phase}) ---\n" + safe_output
+        if not rendered.endswith("\n"):
+            rendered += "\n"
+        if len(rendered.encode("utf-8")) > PROTECTED_DIFF_MAX_BYTES:
+            raise RuntimeError(f"protected-source diff exceeds {PROTECTED_DIFF_MAX_BYTES}-byte limit")
+        print(rendered, end="", flush=True)
+    except Exception as error:
+        print(f"Could not record protected source diff for {name}: {redact(str(error))}", file=sys.stderr)
+    if getattr(context, "platform", None) in ("ios", "macos"):
+        record_apple_integration_text()
 
 
 def stage(context):
@@ -724,20 +892,45 @@ def build(context):
         "ios": ["ipa", *common, "--no-pub", "--no-codesign"],
     }.get(context.platform, [context.platform, *common, "--no-pub"])
     context.flutter("build", *command, name="application-build", env=env)
+    if context.platform == "ohos":
+        app_path = build_ohos_app(context, env)
+        hap_path = ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap"
+        required_file(hap_path)
+        frozen_hap = context.manifest["ohosAppBuild"]["finalPack"]["hap"]
+        frozen_app = context.manifest["ohosAppBuild"]["finalPack"]["output"]
+        if digest(hap_path) != frozen_hap["sha256"] or hap_path.stat().st_size != frozen_hap["size"]:
+            raise RuntimeError("Unsigned OHOS HAP changed after the frozen final-pack input")
+        if digest(app_path) != frozen_app["sha256"] or app_path.stat().st_size != frozen_app["size"]:
+            raise RuntimeError("Unsigned OHOS APP changed after final packing")
+        context.manifest["ohosOutputs"] = {
+            "hap": frozen_hap,
+            "app": frozen_app,
+            "unsigned": True,
+        }
     for name, expected in context.manifest.get("protectedSources", {}).items():
         if digest(ROOT / name) != expected:
+            record_protected_source_diff(context, name, "build")
             raise RuntimeError(f"Build unexpectedly changed protected source: {name}")
     context.manifest["built"] = True
     context.save()
 
 
-def inspect_elf(data, abi, *, android=False):
+def inspect_elf(data, abi, *, android=False, member=None):
     expected_class, machine = MACHINES[abi]
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4:6] != bytes((expected_class, 1)):
         raise RuntimeError(f"Expected matching little-endian ELF for {abi}")
     kind, actual_machine = struct.unpack_from("<HH", data, 16)
     if actual_machine != machine or kind not in (2, 3):
-        raise RuntimeError(f"Wrong ELF machine/type for {abi}")
+        type_names = {0: "ET_NONE", 1: "ET_REL", 2: "ET_EXEC", 3: "ET_DYN", 4: "ET_CORE"}
+        machine_names = {40: "EM_ARM", 62: "EM_X86_64", 183: "EM_AARCH64"}
+        actual_type = f"{type_names.get(kind, 'unknown')}({kind})"
+        actual_machine_name = f"{machine_names.get(actual_machine, 'unknown')}({actual_machine})"
+        expected_machine_name = f"{machine_names.get(machine, 'unknown')}({machine})"
+        location = f" in {member!r}" if member is not None else ""
+        raise RuntimeError(
+            f"Wrong ELF machine/type for {abi}{location}: "
+            f"expected type ET_EXEC(2) or ET_DYN(3), machine {expected_machine_name}; "
+            f"actual type {actual_type}, machine {actual_machine_name}")
     if expected_class == 2:
         if len(data) < 64:
             raise RuntimeError("Truncated ELF64 header")
@@ -861,6 +1054,393 @@ def inspect_assets(context, names, read):
     context.manifest["assetCountVerified"] = len(receipts)
 
 
+def android_application_id(badging):
+    match = re.search(r"(?m)^package: name='([^']+)'(?:\s|$)", badging)
+    if not match:
+        raise RuntimeError("Android APK manifest has no parseable package ID")
+    package_id = match.group(1)
+    if package_id != ANDROID_APPLICATION_ID:
+        raise RuntimeError(f"Android APK package ID differs from the release ID: {package_id}")
+    return package_id
+
+
+def inspect_zip_entries(package, label):
+    infos = package.infolist()
+    names = []
+    for info in infos:
+        raw_name = getattr(info, "orig_filename", None)
+        name = info.filename
+        if not isinstance(raw_name, str) or raw_name != name:
+            raise RuntimeError(
+                f"Unsafe archive entry in {label}: raw name {raw_name!r} normalized to {name!r}")
+        names.append(raw_name)
+    if len(names) != len(set(names)):
+        raise RuntimeError(f"Duplicate entries in {label}")
+    for info, name in zip(infos, names):
+        trimmed = name[:-1] if name.endswith("/") else name
+        if not trimmed or any(part in ("", ".", "..") for part in trimmed.split("/")):
+            raise RuntimeError(f"Unsafe archive entry in {label}: {name}")
+        try:
+            relative_path(name)
+        except ValueError as error:
+            raise RuntimeError(f"Unsafe archive entry in {label}: {name}") from error
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise RuntimeError(f"Symlink archive entry in {label}: {name}")
+    damaged = package.testzip()
+    if damaged:
+        raise RuntimeError(f"Corrupt archive entry in {label}: {damaged}")
+    return names
+
+
+def inspect_ohos_hap(context, package):
+    names = inspect_zip_entries(package, "OHOS HAP")
+    if ".pages.info" in names:
+        raise RuntimeError("OHOS HAP contains signing metadata; an unsigned HAP is required")
+    if names.count("module.json") != 1 or names.count("pack.info") != 1:
+        raise RuntimeError("OHOS HAP must contain exactly one module.json and pack.info")
+    module = json.loads(package.read("module.json"))
+    application = module.get("app", {})
+    module_info = module.get("module", {})
+    if application.get("bundleName") != OHOS_BUNDLE_NAME:
+        raise RuntimeError("OHOS HAP bundle name differs from the SQL application ID")
+    if module_info.get("name") != OHOS_ENTRY_MODULE or module_info.get("type") != OHOS_ENTRY_MODULE:
+        raise RuntimeError("OHOS HAP does not identify the expected entry module")
+    if application.get("debug") is not False or application.get("buildMode") != "release":
+        raise RuntimeError("OHOS HAP is not an unsigned release build")
+    packed_identity = json.loads(package.read("pack.info"))
+    if packed_identity.get("summary", {}).get("app", {}).get("bundleName") != OHOS_BUNDLE_NAME:
+        raise RuntimeError("OHOS HAP pack.info bundle name differs from module.json")
+    permission_items = module_info.get("requestPermissions")
+    if not isinstance(permission_items, list) or any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in permission_items):
+        raise RuntimeError("OHOS HAP permission declarations are malformed")
+    permissions = sorted(item["name"] for item in permission_items)
+    if permissions != list(OHOS_PERMISSIONS):
+        raise RuntimeError("OHOS HAP permission set differs from the offline product contract")
+
+    libraries = {}
+    abis = set()
+    for name in names:
+        if not name.startswith("libs/") or not name.endswith(".so"):
+            continue
+        parts = name.split("/")
+        if len(parts) != 3:
+            raise RuntimeError(f"Unexpected OHOS native library path: {name}")
+        _, abi, filename = parts
+        abis.add(abi)
+        data = package.read(name)
+        libraries[name] = {
+            **inspect_elf(data, "arm64", member=name),
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    if abis != {OHOS_ABI}:
+        raise RuntimeError(f"OHOS HAP native ABI set differs from {OHOS_ABI}: {sorted(abis)}")
+    for filename in OHOS_REQUIRED_LIBRARIES:
+        path = f"libs/{OHOS_ABI}/{filename}"
+        if path not in libraries:
+            raise RuntimeError(f"Required OHOS native library absent: {path}")
+    runtimes = [name for name in names if name.endswith("resources/rawfile/mysql/runtime.json")]
+    if len(runtimes) != 1:
+        raise RuntimeError("OHOS HAP must contain exactly one Oracle runtime manifest")
+    inspect_assets(context, names, package.read)
+    return {"bundleName": OHOS_BUNDLE_NAME, "module": OHOS_ENTRY_MODULE, "abi": OHOS_ABI,
+            "permissions": permissions, "nativeLibraries": libraries,
+            "assetCountVerified": context.manifest["assetCountVerified"], "entryCount": len(names)}
+
+
+OHOS_HAP_DIAGNOSTIC_MAX_BYTES = 256 * 1024
+OHOS_HAP_DIAGNOSTIC_PREFIX = "QFLI_OHOS_HAP_MISMATCH "
+
+
+def _ohos_diagnostic_member_name(name):
+    safe = redact(name)
+    safe = re.sub(r"(?i)(token|secret|password|key|storepass)([=:])[^/\\\\]+", r"\1\2[redacted]", safe)
+    safe = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)[^/\\s@]+@", r"\1[redacted]@", safe)
+    return "".join(char if ord(char) >= 32 and ord(char) != 127 else "?" for char in safe)[:200]
+
+
+def _ohos_hap_archive_snapshot(package, *, size, sha256):
+    # Call inspect_zip_entries first. It rejects unsafe, duplicate, linked and
+    # corrupt entries before this helper reads member data for diagnostics.
+    members = []
+    for info in package.infolist():
+        with package.open(info) as stream:
+            member_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        mode = info.external_attr >> 16
+        file_type = stat.S_IFMT(mode)
+        entry_type = {
+            stat.S_IFREG: "regular-file", stat.S_IFDIR: "directory",
+            stat.S_IFLNK: "symlink",
+        }.get(file_type, ("directory" if info.is_dir() else "file") if file_type == 0 else "other")
+        member_name_bytes = info.orig_filename.encode("utf-8", errors="replace")
+        members.append({
+            "name": _ohos_diagnostic_member_name(info.orig_filename),
+            "nameSha256": hashlib.sha256(member_name_bytes).hexdigest(),
+            "type": entry_type,
+            "crc32": f"{info.CRC:08x}",
+            "compressedSize": info.compress_size,
+            "uncompressedSize": info.file_size,
+            "memberSha256": member_sha256,
+            "compressionMethod": info.compress_type,
+            "flags": info.flag_bits,
+            "dateTime": list(info.date_time),
+            "createdBySystem": info.create_system,
+            "createdByVersion": info.create_version,
+            "minimumExtractVersion": info.extract_version,
+            "internalAttributes": info.internal_attr,
+            "externalAttributes": f"0x{info.external_attr:08x}",
+            "headerOffset": info.header_offset,
+            "extra": {"size": len(info.extra), "sha256": hashlib.sha256(info.extra).hexdigest()},
+            "comment": {"size": len(info.comment), "sha256": hashlib.sha256(info.comment).hexdigest()},
+        })
+    order_hash = hashlib.sha256()
+    for info in package.infolist():
+        encoded_name = info.orig_filename.encode("utf-8", errors="replace")
+        order_hash.update(len(encoded_name).to_bytes(4, "big"))
+        order_hash.update(encoded_name)
+    archive_comment = package.comment
+    return {
+        "size": size,
+        "sha256": sha256,
+        "entryCount": len(members),
+        "entryOrderSha256": order_hash.hexdigest(),
+        "centralDirectoryOffset": package.start_dir,
+        "archiveComment": {"size": len(archive_comment), "sha256": hashlib.sha256(archive_comment).hexdigest()},
+        "members": members,
+    }
+
+
+def _ohos_hap_mismatch_report(standalone, embedded):
+    standalone_members = {member["nameSha256"]: member for member in standalone["members"]}
+    embedded_members = {member["nameSha256"]: member for member in embedded["members"]}
+    standalone_names, embedded_names = set(standalone_members), set(embedded_members)
+    added = [embedded_members[key] for key in sorted(embedded_names - standalone_names)]
+    removed = [standalone_members[key] for key in sorted(standalone_names - embedded_names)]
+    comparisons = []
+    content_changes = metadata_changes = 0
+    for name in sorted(standalone_names & embedded_names):
+        first, second = standalone_members[name], embedded_members[name]
+        meaningful_first = {key: value for key, value in first.items() if key != "headerOffset"}
+        meaningful_second = {key: value for key, value in second.items() if key != "headerOffset"}
+        if meaningful_first == meaningful_second:
+            continue
+        same_payload = (first["memberSha256"], first["uncompressedSize"], first["type"]) == (
+            second["memberSha256"], second["uncompressedSize"], second["type"])
+        if not same_payload:
+            content_changes += 1
+            change = "payload-or-type-changed"
+        else:
+            metadata_changes += 1
+            change = "metadata-only"
+        comparisons.append({"change": change, "name": first["name"], "nameSha256": name,
+                            "standalone": first, "embedded": second})
+    comparisons.sort(key=lambda item: (item["change"] == "metadata-only", item["name"], item["nameSha256"]))
+    archive_metadata_changes = {
+        key: {"standalone": standalone[key], "embedded": embedded[key]}
+        for key in ("size", "entryCount", "entryOrderSha256", "centralDirectoryOffset", "archiveComment")
+        if standalone[key] != embedded[key]
+    }
+    if added or removed or content_changes:
+        classification = "member-content-difference"
+    elif metadata_changes:
+        classification = "metadata-only-difference"
+    elif archive_metadata_changes:
+        classification = "archive-only-byte-difference"
+    else:
+        classification = "unclassified-archive-byte-difference"
+    return {
+        "schema": 1,
+        "classification": classification,
+        "acceptance": "rejected-exact-byte-mismatch",
+        "memberPayloadsEqual": not (added or removed or content_changes),
+        "standalone": {key: value for key, value in standalone.items() if key != "members"},
+        "embedded": {key: value for key, value in embedded.items() if key != "members"},
+        "addedMemberCount": len(added),
+        "removedMemberCount": len(removed),
+        "addedMembers": added,
+        "removedMembers": removed,
+        "changedPayloadCount": content_changes,
+        "metadataOnlyMemberCount": metadata_changes,
+        "archiveMetadataChanges": archive_metadata_changes,
+        "totalComparedMembers": len(standalone_names & embedded_names),
+        "memberComparisons": comparisons,
+    }
+
+
+def _emit_ohos_hap_mismatch_diagnostic(report):
+    # Keep hosted logs useful but bounded even if an archive contains many
+    # changed members. Names and metadata hashes are safe; payload bytes are not emitted.
+    full_comparisons = len(report["memberComparisons"])
+    full_added = len(report["addedMembers"])
+    full_removed = len(report["removedMembers"])
+    while True:
+        report["omittedMemberComparisons"] = full_comparisons - len(report["memberComparisons"])
+        report["omittedAddedMembers"] = full_added - len(report["addedMembers"])
+        report["omittedRemovedMembers"] = full_removed - len(report["removedMembers"])
+        rendered = json.dumps(report, separators=(",", ":"), ensure_ascii=True)
+        if len((OHOS_HAP_DIAGNOSTIC_PREFIX + rendered + "\n").encode("utf-8")) <= OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+            print(OHOS_HAP_DIAGNOSTIC_PREFIX + rendered, flush=True)
+            return
+        if report["memberComparisons"]:
+            report["memberComparisons"] = report["memberComparisons"][:len(report["memberComparisons"]) // 2]
+        elif report["addedMembers"]:
+            report["addedMembers"] = report["addedMembers"][:len(report["addedMembers"]) // 2]
+        elif report["removedMembers"]:
+            report["removedMembers"] = report["removedMembers"][:len(report["removedMembers"]) // 2]
+        else:
+            minimal = {
+                "schema": 1,
+                "classification": report["classification"],
+                "acceptance": "rejected-exact-byte-mismatch",
+                "memberPayloadsEqual": report["memberPayloadsEqual"],
+                "standalone": report["standalone"],
+                "embedded": report["embedded"],
+                "addedMemberCount": report["addedMemberCount"],
+                "removedMemberCount": report["removedMemberCount"],
+                "changedPayloadCount": report["changedPayloadCount"],
+                "metadataOnlyMemberCount": report["metadataOnlyMemberCount"],
+                "totalComparedMembers": report["totalComparedMembers"],
+                "diagnosticTruncated": True,
+            }
+            rendered = json.dumps(minimal, separators=(",", ":"), ensure_ascii=True)
+            if len((OHOS_HAP_DIAGNOSTIC_PREFIX + rendered + "\n").encode("utf-8")) > OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+                raise RuntimeError("OHOS HAP diagnostic limit is too small for its summary")
+            print(OHOS_HAP_DIAGNOSTIC_PREFIX + rendered, flush=True)
+            return
+
+
+def inspect_ohos_app(context, app_path, expected_hap):
+    required_file(app_path)
+    if not zipfile.is_zipfile(app_path):
+        raise RuntimeError("Hvigor assembleApp output is not a ZIP .app archive")
+    with zipfile.ZipFile(app_path) as package:
+        names = inspect_zip_entries(package, "OHOS APP")
+        if ".pages.info" in names:
+            raise RuntimeError("OHOS APP contains signing metadata; an unsigned APP is required")
+        pack_infos = [name for name in names if PurePosixPath(name).name == "pack.info"]
+        if len(pack_infos) != 1:
+            raise RuntimeError("OHOS APP must contain exactly one pack.info")
+        packed_identity = json.loads(package.read(pack_infos[0]))
+        if packed_identity.get("summary", {}).get("app", {}).get("bundleName") != OHOS_BUNDLE_NAME:
+            raise RuntimeError("OHOS APP bundle name differs from the SQL application ID")
+        hap_names = [name for name in names if name.lower().endswith(".hap")]
+        if len(hap_names) != 1:
+            raise RuntimeError("OHOS APP must contain exactly one entry HAP")
+        embedded_hap = package.read(hap_names[0])
+        standalone_path = required_file(expected_hap)
+        standalone_sha256 = digest(standalone_path)
+        standalone_size = standalone_path.stat().st_size
+        embedded_sha256 = hashlib.sha256(embedded_hap).hexdigest()
+        if embedded_sha256 != standalone_sha256:
+            # Validate both HAPs before diagnostic member reads. Unsafe names,
+            # duplicates, symlinks and CRC errors retain their own failures.
+            with zipfile.ZipFile(io.BytesIO(embedded_hap)) as hap, zipfile.ZipFile(standalone_path) as standalone:
+                inspect_zip_entries(hap, "embedded OHOS HAP")
+                inspect_zip_entries(standalone, "standalone OHOS HAP")
+                try:
+                    embedded_snapshot = _ohos_hap_archive_snapshot(
+                        hap, size=len(embedded_hap), sha256=embedded_sha256)
+                    standalone_snapshot = _ohos_hap_archive_snapshot(
+                        standalone, size=standalone_size, sha256=standalone_sha256)
+                    _emit_ohos_hap_mismatch_diagnostic(
+                        _ohos_hap_mismatch_report(standalone_snapshot, embedded_snapshot))
+                except Exception:
+                    # Do not print exception text: it can include raw ZIP names.
+                    fallback = OHOS_HAP_DIAGNOSTIC_PREFIX + json.dumps({
+                        "schema": 1, "diagnosticUnavailable": "snapshot-or-render-failed",
+                        "standalone": {"size": standalone_size, "sha256": standalone_sha256},
+                        "embedded": {"size": len(embedded_hap), "sha256": embedded_sha256},
+                    }, separators=(",", ":"))
+                    try:
+                        if len((fallback + "\n").encode("utf-8")) <= OHOS_HAP_DIAGNOSTIC_MAX_BYTES:
+                            print(fallback, flush=True)
+                    except Exception:
+                        pass
+            raise RuntimeError("OHOS APP entry HAP differs from the standalone unsigned HAP")
+        with zipfile.ZipFile(io.BytesIO(embedded_hap)) as hap:
+            hap_report = inspect_ohos_hap(context, hap)
+        standalone_report = context.manifest.get("ohosHapInspection")
+        if not isinstance(standalone_report, dict) or hap_report != standalone_report:
+            raise RuntimeError("OHOS APP entry HAP differs from the standalone HAP inspection")
+    return {"bundleName": OHOS_BUNDLE_NAME, "nestedHap": hap_names[0],
+            "nestedHapSha256": hashlib.sha256(embedded_hap).hexdigest(),
+            "standaloneHapSha256": standalone_sha256,
+            "nestedHapInspection": hap_report, "entryCount": len(names)}
+
+
+def copy_ohos_packages(context, hap_source, app_source, destination, base):
+    destination = Path(destination)
+    expected = context.manifest.get("ohosOutputs", {})
+    sources = {"hap": Path(hap_source), "app": Path(app_source)}
+    extensions = {"hap": ".hap", "app": ".app"}
+    inventory = {}
+    for kind, source in sources.items():
+        required_file(source)
+        expected_digest = expected.get(kind, {}).get("sha256")
+        if not HEX64.fullmatch(str(expected_digest or "")) or digest(source) != expected_digest:
+            raise RuntimeError(f"Unsigned OHOS {kind.upper()} changed after inspection")
+        target = destination / f"{base}-unsigned{extensions[kind]}"
+        if target.exists():
+            raise RuntimeError(f"Refusing to overwrite an OHOS package output: {target.name}")
+        shutil.copy2(source, target)
+        copied_digest = digest(target)
+        if copied_digest != expected_digest:
+            raise RuntimeError(f"Copied OHOS {kind.upper()} differs from the inspected output")
+        inventory[kind] = {"path": "packages/" + target.name, "size": target.stat().st_size, "sha256": copied_digest}
+    if set(inventory) != {"hap", "app"}:
+        raise RuntimeError("OHOS release package inventory must contain exactly one HAP and one APP")
+    context.manifest.setdefault("ohosOutputs", {})["packages"] = inventory
+    return inventory
+
+
+def ohos_app_outputs():
+    root = ROOT / "build/ohos/app"
+    if not root.is_dir():
+        return []
+    return sorted(path for path in root.glob("*.app") if path.is_file())
+
+
+def build_ohos_app(context, env):
+    if context.manifest.get("ohosProfile", {}).get("unsigned") is not True:
+        raise RuntimeError("OHOS APP build requires the sanitized unsigned profiles")
+    toolchain_receipt = context.manifest.get("inputs", {}).get("ohosTools", {})
+    if toolchain_receipt.get("sha256") != context.lock["ohosTools"]["sha256"]:
+        raise RuntimeError("OHOS APP build requires the pinned command-line tools receipt")
+    toolchain_root = context.work / "ohos-tools/command-line-tools"
+    sdk_home = toolchain_root / "sdk"
+    if Path(os.environ.get("HOS_SDK_HOME", "")).resolve() != sdk_home.resolve():
+        raise RuntimeError("OHOS SDK environment differs from the pinned application toolchain")
+    project_hvigor = ROOT / "ohos/hvigorw"
+    if project_hvigor.exists() or project_hvigor.is_symlink():
+        raise RuntimeError("Unexpected project-local hvigorw wrapper could override the pinned OHOS tool")
+    hvigor = toolchain_root / "bin/hvigorw"
+    selected_hvigor = shutil.which("hvigorw")
+    if not hvigor.is_file() or not selected_hvigor or Path(selected_hvigor).resolve() != hvigor.resolve():
+        raise RuntimeError("PATH does not select hvigorw from the pinned OHOS command-line tools")
+    if ohos_app_outputs():
+        raise RuntimeError("Refusing to use or overwrite a pre-existing OHOS APP output")
+    context.flutter("build", "app", "--release", "--target", "lib/main.dart", "--no-pub", "--no-codesign",
+                    "--target-platform", "ohos-arm64", name="ohos-assemble-app", env=env)
+    outputs = ohos_app_outputs()
+    expected_output = ROOT / "build/ohos/app/ohos-default-unsigned.app"
+    if outputs != [expected_output]:
+        raise RuntimeError(f"Expected only the current unsigned APP at {expected_output.relative_to(ROOT)}, found {len(outputs)} candidates")
+    app = required_file(expected_output)
+    if app.is_symlink():
+        raise RuntimeError("Hvigor APP output must be a regular file, not a symlink")
+    if not zipfile.is_zipfile(app):
+        raise RuntimeError("Hvigor assembleApp output is not a ZIP .app archive")
+    final_pack = ohos_app_pack.finish_ohos_app(
+        context, env, app, root=ROOT, inspect_zip_entries=inspect_zip_entries)
+    context.manifest["ohosAppBuild"] = {
+        "task": "assembleApp", "invocation": "flutter build app --release --target lib/main.dart --no-pub --no-codesign --target-platform ohos-arm64",
+        "tool": str(hvigor), "toolchainRoot": str(toolchain_root), "output": str(app), "unsigned": True,
+        "finalPack": final_pack,
+    }
+    context.save()
+    return app
+
+
 def inspect_mobile(context):
     if context.platform == "android":
         source = required_file(ROOT / "build/app/outputs/flutter-apk/app-release.apk")
@@ -868,37 +1448,59 @@ def inspect_mobile(context):
         prefix = f"lib/{context.arch}/"
     else:
         source = required_file(ROOT / "ohos/entry/build/default/outputs/default/entry-default-unsigned.hap")
-        libraries = ("libqfli_mysql.so", "libqfli_mysql_server.so", "libqfli_mysql_launcher.so", "libqfli_mysql_server_proto.so", "libqfli_sql.so", "libflutter.so", "libapp.so")
-        prefix = "libs/arm64-v8a/"
+        app_path = Path(context.manifest.get("ohosAppBuild", {}).get("output", ""))
+        if not app_path.is_file():
+            raise RuntimeError("Inspected OHOS APP output is missing")
+        if digest(source) != context.manifest.get("ohosOutputs", {}).get("hap", {}).get("sha256"):
+            raise RuntimeError("Unsigned OHOS HAP changed after the application build")
+        if digest(app_path) != context.manifest.get("ohosOutputs", {}).get("app", {}).get("sha256"):
+            raise RuntimeError("Unsigned OHOS APP changed after assembleApp")
+        with zipfile.ZipFile(source) as hap:
+            hap_inspection = inspect_ohos_hap(context, hap)
+        context.manifest["ohosHapInspection"] = hap_inspection
+        app_inspection = inspect_ohos_app(context, app_path, source)
+        context.manifest["ohosAppInspection"] = app_inspection
+        context.manifest["checksRun"] += ["ohos_unsigned_release_hap_identity_native_assets_permissions",
+                                           "ohos_unsigned_app_identity_nested_hap"]
+        context.manifest["ohosUnsigned"] = True
+        context.manifest["ohosBundleName"] = OHOS_BUNDLE_NAME
+        context.manifest["nativeLibraries"] = [
+            {"path": path, **inspection}
+            for path, inspection in hap_inspection["nativeLibraries"].items()
+        ]
+        write_json(context.reports / "native-libraries.json", context.manifest["nativeLibraries"])
+        return source, app_path
+
     receipts = []
     with zipfile.ZipFile(source) as package:
         names = package.namelist()
         if len(names) != len(set(names)):
-            raise RuntimeError("Duplicate entries in application package")
+            raise RuntimeError("Duplicate entries in Android APK")
         for name in names:
-            if name.startswith("libs/" if context.platform == "ohos" else "lib/") and name.endswith(".so") and not name.startswith(prefix):
+            if name.startswith("lib/") and name.endswith(".so") and not name.startswith(prefix):
                 raise RuntimeError(f"Unexpected packaged ABI: {name}")
         for name in libraries:
             target = prefix + name
             if target not in names:
                 raise RuntimeError(f"Required native library absent: {target}")
-            receipts.append({"path": target, **inspect_elf(package.read(target), context.arch if context.platform == "android" else "arm64", android=context.platform == "android")})
-        if context.platform == "android":
-            for suffix in (f"assets/mysql-{context.arch}.json", f"assets/mysql-{context.arch}.zip"):
-                if suffix not in names:
-                    raise RuntimeError(f"Missing Android Oracle resources: {suffix}")
-            sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
-            tools = sorted((sdk / "build-tools").glob("*/apksigner*"))
-            if not tools:
-                raise RuntimeError("Android build-tools apksigner is required")
-            context.command([tools[-1], "verify", "--verbose", "--print-certs", source], "apk-signature")
-        else:
-            if not any(name.endswith("resources/rawfile/mysql/runtime.json") for name in names):
-                raise RuntimeError("Missing OHOS Oracle runtime.json")
-            if names.count(prefix + "libqfli_sql.so") != 1:
-                raise RuntimeError("OHOS must contain exactly one SQLite native library")
+            receipts.append({"path": target, **inspect_elf(package.read(target), context.arch, android=True)})
+        for suffix in (f"assets/mysql-{context.arch}.json", f"assets/mysql-{context.arch}.zip"):
+            if suffix not in names:
+                raise RuntimeError(f"Missing Android Oracle resources: {suffix}")
+        sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""))
+        tools = sorted((sdk / "build-tools").glob("*/apksigner*"))
+        if not tools:
+            raise RuntimeError("Android build-tools apksigner is required")
+        aapt = tools[-1].parent / "aapt"
+        if not aapt.is_file():
+            raise RuntimeError("Android build-tools aapt is required to verify the APK package ID")
+        badging = context.command([aapt, "dump", "badging", source], "apk-package-id")
+        package_id = android_application_id(badging)
+        context.manifest["androidApplicationId"] = package_id
+        context.command([tools[-1], "verify", "--verbose", "--print-certs", source], "apk-signature")
         inspect_assets(context, names, package.read)
     write_json(context.reports / "native-libraries.json", receipts)
+    context.manifest["nativeLibraries"] = receipts
     return source
 
 
@@ -1048,6 +1650,33 @@ def verify_tree(source, destination):
         raise RuntimeError("Packaged bundle has extra or missing files")
 
 
+def inspect_ios_sqlite_exports(context, executable):
+    # The static pod links into Runner, and Dart uses DynamicLibrary.process().
+    # Inspect the runtime export trie after the configured non-global strip.
+    # Default executable stripping can prune this trie as well as nlist symbols.
+    output = context.command(
+        ["xcrun", "dyld_info", "-arch", "arm64", "-exports", executable], "ios-sqlite-exports")
+    lines = [line.strip() for line in output.splitlines() if line.strip()] if isinstance(output, str) else []
+    if (len(lines) < 3 or lines[0] != f"{executable} [arm64]:"
+            or lines[1] != "-exports:" or lines[2].split() != ["offset", "symbol"]):
+        raise RuntimeError("Malformed iOS Runner arm64 dyld export list")
+    defined = []
+    for line in lines[3:]:
+        # dyld_info may print additional sections such as -rpaths after exports.
+        if re.fullmatch(r"-[a-z_]+:", line):
+            break
+        entry = re.fullmatch(r"0x([0-9a-fA-F]{1,16})[ \t]+(\S+)(?:[ \t]+(\[[^\r\n]+\]))?", line)
+        if entry:
+            # Require a regular definition, not a weak/absolute/TLS/resolver entry.
+            if entry.group(3) is None and int(entry.group(1), 16) != 0:
+                defined.append(entry.group(2))
+        elif not re.fullmatch(r"\[re-export\][ \t]+\S+[ \t]+\(.+\)", line):
+            raise RuntimeError("Malformed iOS Runner arm64 dyld export list")
+    for symbol in IOS_SQLITE_REQUIRED_EXPORTS:
+        if defined.count(symbol) != 1:
+            raise RuntimeError(f"iOS application has no linked SQLite bridge export: {symbol}")
+
+
 def inspect_apple(context):
     architecture = "x86_64" if context.arch == "x64" else "arm64"
     if context.platform == "ios":
@@ -1056,9 +1685,7 @@ def inspect_apple(context):
         info = plistlib.loads(required_file(app / "Info.plist").read_bytes())
         executable = required_file(app / info["CFBundleExecutable"])
         context.command(["lipo", executable, "-verify_arch", "arm64"], "ios-architecture")
-        symbols = context.command(["nm", "-g", executable], "ios-sqlite-symbols")
-        if not re.search(r"\b_qfli_sql_execute\b", symbols):
-            raise RuntimeError("iOS application has no linked SQLite bridge export")
+        inspect_ios_sqlite_exports(context, executable)
         if any(app.rglob("embedded.mobileprovision")):
             raise RuntimeError("Unsigned iOS package unexpectedly contains a provisioning profile")
         context.command(["xcrun", "vtool", "-show-build", executable], "ios-minimum-os")
@@ -1115,10 +1742,12 @@ def inspect(context):
         shutil.rmtree(temporary)
     temporary.mkdir()
     base = f"QFLISQLab-{version}-{context.platform}-{context.arch}"
-    if context.platform in ("android", "ohos"):
+    if context.platform == "android":
         source = inspect_mobile(context)
-        suffix = "-unsigned" if context.platform == "ohos" else ""
-        shutil.copy2(source, temporary / (base + suffix + PACKAGE_SUFFIXES[context.platform]))
+        shutil.copy2(source, temporary / (base + PACKAGE_SUFFIXES[context.platform]))
+    elif context.platform == "ohos":
+        hap_source, app_source = inspect_mobile(context)
+        copy_ohos_packages(context, hap_source, app_source, temporary, base)
     elif context.platform == "ios":
         source = inspect_apple(context)
         destination = temporary / (base + "-unsigned.xcarchive.zip")
@@ -1137,6 +1766,7 @@ def inspect(context):
             linux_installer(context, bundle, temporary / (base + ".deb"), version, build_number)
     for name, expected in context.manifest.get("protectedSources", {}).items():
         if digest(ROOT / name) != expected:
+            record_protected_source_diff(context, name, "inspect")
             raise RuntimeError(f"Inspection detected a changed Xcode project: {name}")
     files = list(temporary.iterdir())
     if not files or any(not p.is_file() or p.stat().st_size == 0 for p in files):
@@ -1182,12 +1812,20 @@ def finalize(context, job_status):
             actual = {p.relative_to(context.output).as_posix() for p in (context.output / "packages").rglob("*") if p.is_file()}
             if actual != {p["path"] for p in packages}:
                 raise RuntimeError("Package inventory changed after inspection")
+            if context.platform == "ohos":
+                ohos_packages = context.manifest.get("ohosOutputs", {}).get("packages", {})
+                if set(ohos_packages) != {"hap", "app"}:
+                    raise RuntimeError("Successful OHOS finalization requires one HAP and one APP")
+                for kind, entry in ohos_packages.items():
+                    if entry not in packages:
+                        raise RuntimeError(f"OHOS {kind.upper()} is absent from the application package inventory")
             for entry in packages:
                 path = required_file(context.output / entry["path"])
                 if path.stat().st_size != entry["size"] or digest(path) != entry["sha256"]:
                     raise RuntimeError("Package changed after inspection")
             for name, expected in context.manifest.get("protectedSources", {}).items():
                 if digest(ROOT / name) != expected:
+                    record_protected_source_diff(context, name, "finalize")
                     raise RuntimeError(f"Protected Xcode project changed: {name}")
         else:
             raise RuntimeError(f"Application package is incomplete (job={job_status}, inspection={context.manifest.get('inspectionComplete', False)})")
@@ -1201,6 +1839,10 @@ def finalize(context, job_status):
     shutil.copy2(context.lock_path, context.reports / "app_inputs.used.lock.json")
     context.save()
     write_checksums(context.output)
+    verified_files = verify_checksums(context.output)
+    package_paths = {entry["path"] for entry in context.manifest["packages"]}
+    if not package_paths <= verified_files:
+        raise RuntimeError("Final checksum verification omitted application package inventory")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(f"### {context.artifact}\n\nInspected CI package, not device acceptance.\n\nSigning: `{SIGNING[context.platform]}`.\n\n")
@@ -1210,6 +1852,18 @@ def finalize(context, job_status):
                 stream.write(f"- `{entry['path']}` — SHA-256 `{entry['sha256']}`\n")
             if context.platform == "macos":
                 stream.write(f"\nRequires macOS {context.manifest['macos']['appliedDeploymentTarget']} or later. Not notarized.\n")
+    github = context.manifest["github"]
+    package_receipt = {
+        "schema": 1,
+        "artifact": context.manifest["artifact"],
+        "platform": context.manifest["platform"],
+        "sourceCommit": context.manifest["sourceCommit"],
+        "coreCommit": context.manifest["core"]["commit"],
+        "runId": github["runId"],
+        "runAttempt": github["runAttempt"],
+        "packages": [dict(entry) for entry in context.manifest["packages"]],
+    }
+    print("QFLI_PACKAGE_RECEIPT " + json.dumps(package_receipt, separators=(",", ":"), ensure_ascii=False), flush=True)
     return context.manifest
 
 

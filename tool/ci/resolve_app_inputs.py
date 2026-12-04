@@ -25,6 +25,13 @@ class ResolutionError(RuntimeError):
     """An input cannot be resolved without weakening its trust anchor."""
 
 
+NATIVE_TARGET_ARTIFACTS = {
+    "all": ("native-android-arm64-v8a", "native-android-x86_64", "native-ohos-arm64"),
+    "android": ("native-android-arm64-v8a", "native-android-x86_64"),
+    "ohos": ("native-ohos-arm64",),
+}
+
+
 def require_hosted_runner() -> None:
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise ResolutionError("Input resolution is allowed only on GitHub-hosted Actions runners.")
@@ -122,7 +129,7 @@ def current_app_source(run: dict, repository: str, run_id: int) -> tuple[str, in
             or not re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha", "")))
             or not re.fullmatch(r"[1-9][0-9]*", attempt_text)
             or run.get("run_attempt") != int(attempt_text)
-            or run.get("status") not in {"in_progress", "completed"}):
+            or run.get("status") not in {"queued", "in_progress", "completed"}):
         raise ResolutionError("Current application run/repository/revision/attempt identity mismatch.")
     event_name = os.environ.get("GITHUB_EVENT_NAME")
     if run.get("event") != event_name:
@@ -131,13 +138,34 @@ def current_app_source(run: dict, repository: str, run_id: int) -> tuple[str, in
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (KeyError, OSError, ValueError) as error:
         raise ResolutionError("Cannot authenticate the application event payload.") from error
-    if event.get("repository", {}).get("full_name", "").lower() != repository.lower():
+    if not isinstance(event, dict) or not isinstance(event.get("repository"), dict):
+        raise ResolutionError("Invalid application event payload.")
+    if event["repository"].get("full_name", "").lower() != repository.lower():
         raise ResolutionError("Application event repository mismatch.")
     if event_name == "pull_request":
-        pull_request = event.get("pull_request", {})
-        if (pull_request.get("head", {}).get("sha") != run["head_sha"]
-                or pull_request.get("merge_commit_sha") != source):
-            raise ResolutionError("Pull request API head and built merge revision mismatch.")
+        pull_request = event.get("pull_request")
+        if not isinstance(pull_request, dict):
+            raise ResolutionError("Invalid application pull request event.")
+        head_metadata = pull_request.get("head")
+        base_metadata = pull_request.get("base")
+        head = head_metadata.get("sha") if isinstance(head_metadata, dict) else None
+        base = base_metadata.get("sha") if isinstance(base_metadata, dict) else None
+        number = event.get("number")
+        if (not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head)
+                or not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base)
+                or head != run["head_sha"]
+                or type(number) is not int or number <= 0
+                or type(pull_request.get("number")) is not int or pull_request["number"] != number
+                or os.environ.get("GITHUB_REF") != f"refs/pull/{number}/merge"):
+            raise ResolutionError("Pull request API head, event base or merge ref identity mismatch.")
+        # Event merge_commit_sha is asynchronous metadata, not the immutable checkout.
+        # Bind the actual source commit to both authenticated event revisions instead.
+        merge = github_json(f"repos/{repository}/git/commits/{source}")
+        parents = merge.get("parents") if isinstance(merge, dict) else None
+        if (not isinstance(merge, dict) or merge.get("sha") != source
+                or not isinstance(parents, list)
+                or [parent.get("sha") if isinstance(parent, dict) else None for parent in parents] != [base, head]):
+            raise ResolutionError("Pull request built merge commit does not bind the event base and API head revisions.")
     elif event_name in {"push", "workflow_dispatch"}:
         if run["head_sha"] != source or event_name == "push" and event.get("after") != source:
             raise ResolutionError("Application event checkout and API head revision mismatch.")
@@ -181,10 +209,14 @@ def resolve_native(lock: dict, run_id: int, target: str, allow_current_run: bool
         raise ResolutionError("Ambiguous duplicate native artifacts; start a fresh run.")
     records = {}
     missing = []
-    for name in native["artifacts"]:
-        if (target == "none" or (target == "android" and not name.startswith("native-android-"))
-                or (target == "ohos" and name != "native-ohos-arm64")):
-            continue
+    # Historical locks retain unsupported targets; they do not define required producers.
+    if target == "none":
+        required_names = ()
+    elif target == "available" or target in NATIVE_TARGET_ARTIFACTS:
+        required_names = NATIVE_TARGET_ARTIFACTS["all" if target == "available" else target]
+    else:
+        raise ResolutionError(f"Unsupported native target: {target}")
+    for name in required_names:
         artifact = by_name.get(name)
         if artifact is None:
             missing.append(name)

@@ -128,11 +128,18 @@ void main() {
   });
 
   test('native errors never expose exception text or passwords', () async {
-    messenger.setMockMethodCallHandler(channel, (_) async {
-      throw PlatformException(code: 'start', message: 'native-private-secret');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(
+        code: call.method,
+        message: 'native-private-secret',
+      );
     });
     await controller.start();
     expect(controller.status, isNull);
+    expect(controller.error, isNot(contains('native-private-secret')));
+    await controller.refresh();
+    expect(controller.status, isNull);
+    expect(controller.error, '服务状态读取失败。请刷新状态。');
     expect(controller.error, isNot(contains('native-private-secret')));
     messenger.setMockMethodCallHandler(
       channel,

@@ -86,6 +86,11 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s tool/ci -p 'test_*.py' -v 2>&1 \
             | tee build/cloud-validation/reports/ci-helper-tests.log
+      - name: Run macOS bundle relocation contracts
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s native/mysql/macos -p test_bundle.py -v 2>&1 \
+            | tee build/cloud-validation/reports/macos-bundle-tests.log
       - name: Install verified actionlint on the hosted runner
         env:
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
@@ -109,6 +114,39 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloud-validation-logs
+          path: build/cloud-validation/
+          if-no-files-found: warn
+          retention-days: 14
+
+  platform-helper-contracts:
+    name: Platform helper contracts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Run application helper contract tests
+        run: |
+          set -euo pipefail
+          mkdir -p build/cloud-validation/reports
+          python -m unittest discover -s tool/ci -p test_app_build.py -v 2>&1 \
+            | tee "build/cloud-validation/reports/app-build-tests-${{ matrix.os }}.log"
+          python -m unittest discover -s tool/ci -p test_ios_link_policy.py -v 2>&1 \
+            | tee "build/cloud-validation/reports/ios-link-policy-tests-${{ matrix.os }}.log"
+      - name: Upload platform helper logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-helper-logs-${{ matrix.os }}
           path: build/cloud-validation/
           if-no-files-found: warn
           retention-days: 14

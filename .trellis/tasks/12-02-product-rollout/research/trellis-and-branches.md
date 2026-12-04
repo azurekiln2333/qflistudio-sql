@@ -13,6 +13,10 @@
 > Git inventory also found all 61 referenced .claude/.pi files untracked. Do
 > not stage those directories wholesale because the hash index mentions them.
 > The tracked .codex/.agents assets remain the portable Codex context source.
+> The later decision in metadata-review.md supersedes this snapshot's instruction
+> to track .trellis/.template-hashes.json. Keep the generated index and its
+> .claude/ and .pi/ inputs ignored as local update state. Publish the verified
+> .trellis/.version with the reviewed ignore rules.
 
 - 仓库：`E:/MyNewProjects/QFLIProjects/qflistudio-sql`
 - 研究任务：`12-02-product-rollout`

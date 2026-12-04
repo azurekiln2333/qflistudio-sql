@@ -69,7 +69,8 @@ Use bounded noninteractive Git network processes. Never execute product tools.
 - [x] Full-scope source and documentation review approves the combined change.
 - [x] APK/HAP/APP and descriptor verified on hosted runners.
 - [x] Three user READMEs and development notes committed separately.
-- [ ] Latest main CI success and final branch/PR closeout.
+- [x] Accepted-source workflow gate at 58a2251 and final branch/PR cleanup.
+- [ ] Final documentation/archive/journal publication and exact-final-HEAD GitHub seal.
 
 ### Accepted implementation and remaining closeout
 
@@ -84,10 +85,37 @@ The core is 8e031313ffc8d531c5a6b4d131f721f35da04c86. Detailed package
 records are in research/green-pr-packages.md and research/green-main-packages.md.
 
 Standalone Native 47352273237 validates the merge checkpoint separately.
-Later documentation commits require their own exact-current-main workflows.
-The final current-main gate, feature-ref cleanup and Trellis archive remain
-open. The dated checkpoints below preserve earlier failures and decisions;
-their pending or open-PR statements describe those historical checkpoints.
+The later accepted main source is
+58a2251ea253c16e93dd006b07cb8badf5a10ad8, with shared core
+8e031313ffc8d531c5a6b4d131f721f35da04c86. App 47373126481 attempt 1
+(push/main) completed with 16/16 successful jobs. Its normalized final-source
+collection binds all eight application jobs, nine package files and eight
+artifact archives, with no global or per-job gaps. Observation ran from
+2026-12-04T19:50:42.239200+00:00 to 2026-12-04T19:50:57.378434+00:00.
+Cloud 47394156598 attempt 1 (workflow_dispatch/main) succeeded with all four
+required jobs successful and its optional resolver intentionally skipped.
+Standalone Native 47373240944 attempt 1 (workflow_dispatch/main) succeeded
+with all six jobs successful. Exact jobs, checkouts, receipts, package hashes,
+artifact metadata and upload timestamps are in research/green-main-packages.md.
+
+The accepted-source workflow gate and branch/PR inventory gate are complete.
+The 2026-12-04 15:57 UTC inventory recorded only main, origin/main and symbolic
+origin/HEAD, no open PRs, and completed local/remote feat/product-rollout cleanup.
+Feature tip 96b296d8203ae3283c65607efe7bbec3322f8f53 was proved merged before
+ref removal. Detached Temp worktrees remain preserved in ARecyclerBin and the
+primary workspace and user icon/ remain in place. Feature-ref cleanup is not
+pending. Dated checkpoints below retain their historical failures, pending
+runs and open-PR statements without changing the accepted-source result.
+
+Final documentation, task archive and journal publication is a separate root
+coordinator gate. Root owns those edits and all commits/pushes. After publishing
+them, root will validate the resulting exact final HEAD through GitHub and save
+a read-only GitHub seal outside the repository, including source/run/attempt
+and actual job conclusions plus final ref/PR verification. Do not claim CI has
+already passed for an unwritten or future commit. Do not create another
+repository evidence commit merely to record that final seal. Production
+signing, installation/device acceptance and ARMv7 support remain outside this
+rollout's hosted packaging evidence.
 
 Rules commit cloud run 46727245552 completed with success.
 Planning commit 1a11dea88914fb48ea173d407a719b20e3865c9c passed cloud run

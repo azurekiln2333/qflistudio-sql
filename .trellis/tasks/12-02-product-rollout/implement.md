@@ -67,9 +67,27 @@ Use bounded noninteractive Git network processes. Never execute product tools.
   use newapi/gpt-6.1-sol / max and have independent implementation assignments.
 - [x] Portable Trellis metadata committed; implementation is published in PR #1.
 - [x] Full-scope source and documentation review approves the combined change.
-- [ ] APK/HAP/APP and descriptor verified on hosted runners.
+- [x] APK/HAP/APP and descriptor verified on hosted runners.
 - [x] Three user READMEs and development notes committed separately.
 - [ ] Latest main CI success and final branch/PR closeout.
+
+### Accepted implementation and remaining closeout
+
+PR #1 merged on 2026-12-04 at 07:52:15 UTC after Application 47267275176,
+Cloud 47267275070 and Native 47267275037 all succeeded at PR head
+96b296d8203ae3283c65607efe7bbec3322f8f53. The tested PR merge source was
+fc5726d7e0c4ae251479d5dd408a15630e05c67d. Actual main merge
+fdca11a9a15b6ce2320cb863722be6fcccca4e53 passed Application 47292709192
+and Cloud 47292709222. All eight main application jobs uploaded nine inspected
+packages with source/core/attempt and receipt/upload/API checksum bindings.
+The core is 8e031313ffc8d531c5a6b4d131f721f35da04c86. Detailed package
+records are in research/green-pr-packages.md and research/green-main-packages.md.
+
+Standalone Native 47352273237 validates the merge checkpoint separately.
+Later documentation commits require their own exact-current-main workflows.
+The final current-main gate, feature-ref cleanup and Trellis archive remain
+open. The dated checkpoints below preserve earlier failures and decisions;
+their pending or open-PR statements describe those historical checkpoints.
 
 Rules commit cloud run 46727245552 completed with success.
 Planning commit 1a11dea88914fb48ea173d407a719b20e3865c9c passed cloud run

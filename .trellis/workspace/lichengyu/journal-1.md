@@ -321,3 +321,30 @@ P2 restored the seven-command application helper and native provenance contracts
 Only source/text/Git inspection and approved text lint ran locally. Hosted fixtures are defined, not yet executed for this source. Bootstrap 77ccdd1913ea6992b482cb37726e24ad76d6ecec / run 45816028439 passed only its limited contracts/input resolution; Flutter was skipped. The final run and publication identities belong in the task handoff/status files.
 
 Acceptance remains incomplete: upstream MySQL 8.4.6 rejects ARMv7 pointers, which blocks default all/Android; core 476a30acee21dc486ee2849dd8064a7be665e4d5 is a tested baseline only; non-Android Flutter intermediate collection and six-platform installer proof remain open. Do not archive the task or claim a clean final target before verified gate publication and equality checks. No direct push, WSL deletion, product execution or history rewrite was performed.
+
+
+## Session 10: Complete SQL product rollout
+<!-- trellis-session: v=2 fp=042c5c2c764b2875 -->
+
+**Date**: 2026-12-05
+**Task**: Complete SQL product rollout
+**Branch**: `main`
+
+### Summary
+
+Completed SQL rollout and archived .trellis/tasks/archive/2026-12/12-02-product-rollout. Accepted source 58a2251ea253c16e93dd006b07cb8badf5a10ad8 with core 8e031313ffc8d531c5a6b4d131f721f35da04c86. Application 47373126481 attempt 1 passed 16/16 jobs and eight artifacts containing nine package files with complete receipt/upload/API bindings. Cloud 47394156598 attempt 1 passed four required jobs with the optional resolver skipped. Standalone Native 47373240944 attempt 1 passed all six jobs. Final docs commit 27772f1 and archive commit 18be8f9 were pushed. Preserved icon/, peer work, primary workspace, detached recycled worktrees, README commits and signing/device boundaries. Root must seal the resulting final main SHA after this journal commit through GitHub.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `27772f1` | docs(rollout): close final main acceptance |
+| `fdca11a` | Merge pull request #1 from azurekiln2333/feat/product-rollout |
+| `6cbbc69` | docs: move developer notes to docs/development.md |
+| `9178d58` | docs(readme): rewrite README for users |
+| `15f0a81` | docs(readme): add Simplified Chinese README |
+| `85ae8d6` | docs(readme): add Traditional Chinese README |
+
+### Status
+
+[OK] **Completed**

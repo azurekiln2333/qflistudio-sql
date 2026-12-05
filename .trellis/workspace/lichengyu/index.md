@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 9
-- **Last Active**: 2026-11-27
+- **Total Sessions**: 10
+- **Last Active**: 2026-12-05
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~311 | Active |
+| `journal-1.md` | ~350 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 10 | 2026-12-05 | Complete SQL product rollout | `27772f1`, `fdca11a`, `6cbbc69`, `9178d58`, `15f0a81`, `85ae8d6` | `main` |
 | 9 | 2026-11-27 | GitHub migration preservation and cloud workflow review (in progress) | See task handoff/status | `chore/sql-github-migration-20261126` |
 | 8 | 2026-11-17 | GitHub native builds, GPL license and main merge | `191f918`, `9a86d8f`, `5a83aea`, `59f6324`, `08a3b41`, `07bb4b1` | `main` |
 | 7 | 2026-10-23 | SQL native offline policy and third workspace gate | `6999b0d` | `main` |
